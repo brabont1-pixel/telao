@@ -592,3 +592,13 @@ O "Spotify direto" (com Ouvir junto) continua opcional e só aparece se você co
 - **Overlay no jogo (app do Windows):** mostra por cima do jogo quem está na call e quem está falando (bolinha verde). Configurações → Voz e vídeo → **Overlay no jogo**: canto da tela, todos ou só quem fala, tamanho e transparência. **Ctrl+Shift+O** liga/desliga de dentro do jogo. Some quando o Telão está na frente e não aparece na sua transmissão de tela.
   - Jogos em **tela cheia exclusiva** não deixam nada por cima: use **Tela cheia em janela / Janela sem bordas** no jogo (no Fortnite: Modo de janela → Tela cheia em janela).
 - **Legendas ao vivo retiradas** das chamadas (botão nas Atividades e opções em Acessibilidade).
+
+# Versão 6.41: Stop com temas livres e Truco completo
+- **Stop:** na sala de espera aparecem os temas. Qualquer um que entrou escreve e adiciona o tema que quiser (até 12); quem abriu tira temas, sorteia 6, limpa e escolhe o número de rodadas (3, 5, 8 ou 10). O Telão lembra os últimos temas usados.
+- **Truco:**
+  - **Escolher as duplas:** com 4 pessoas, a sala de espera mostra Dupla 1 e Dupla 2. Quem abriu clica num nome para trocar de dupla (sempre fica 2 e 2) ou sorteia. Parceiro senta na frente.
+  - **Sinal pro parceiro:** botão 🤫 com 10 sinais (Zap 😉, Copas 🤨, Espadilha 😏, Pica-fumo 😛, Três, Dois, Ás, "não tenho nada", "pode trucar", "corre"). Só o parceiro vê, em cima do seu lugar na mesa.
+  - **Mão do parceiro quando trucado:** quando a sua dupla é trucada, cada um vê as cartas do parceiro para decidir (aceitar, correr ou pedir mais). Some depois da resposta.
+  - **Mão de onze:** a dupla com 11 vê as cartas do parceiro e escolhe **Jogar** (vale 3) ou **Correr** (o outro time leva 1). Os dois com 11 (mão de ferro): vale 1, sem truco.
+  - **Correr:** além de correr do truco, na sua vez dá para correr da mão (o outro time leva o que ela vale).
+  - **Esconder a carta:** da 2ª vaza em diante, botão 🙈 Esconder carta: ela vai virada, não vale nada e ninguém fica sabendo qual era.

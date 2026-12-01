@@ -2510,3 +2510,28 @@ button.ucard.back:not(:disabled):hover{transform:translateY(-3px)}button.ucard.b
 .vc{background:var(--bg1);border-radius:14px;font-size:44px;font-weight:900;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .vc:not(:disabled):hover{background:var(--bg3)}.vc.vX{color:#ff5c7a}.vc.vO{color:#5cc8ff}.vc.win{background:color-mix(in srgb,var(--ok) 30%,var(--bg1));animation:tcin .3s}
 .bub:has(>.stkmsg){background:none!important;box-shadow:none!important;border:0!important;padding:0!important}.bub:has(>.stkmsg) .mtime{position:static;display:block;text-align:right;background:none}
+/* v6.41: Stop com temas livres, Truco com duplas, sinais, carta escondida, mão de onze */
+.stcfg,.ttpick{width:100%;max-width:560px;margin:10px auto 0;display:flex;flex-direction:column;gap:8px;text-align:left}
+.stcats{display:flex;flex-wrap:wrap;gap:6px}
+.stcat{display:inline-flex;align-items:center;gap:6px;background:var(--accs);color:var(--acc2);border-radius:999px;padding:5px 6px 5px 12px;font-weight:700;font-size:13px}
+.stcat button{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--txt2)}.stcat button:hover{background:rgba(255,255,255,.1)}
+.staddf{display:flex;gap:6px}.staddf .inp{flex:1}
+.stsug{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.stsug .chip{padding:4px 10px;font-size:12px}.stsug .chip.on{border-color:var(--acc);color:var(--acc2)}
+.ttcols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ttcol{background:var(--bg1);border:2px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.ttcol.t0{border-color:rgba(91,140,255,.5)}.ttcol.t1{border-color:rgba(255,92,122,.5)}
+.ttp{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;background:var(--bg3);font-weight:600;font-size:13px;text-align:left}
+.ttp:not(:disabled):hover{background:var(--hover)}.ttp i{margin-left:auto;font-style:normal;color:var(--mut)}
+.tpartner{display:flex;flex-direction:column;align-items:center;gap:4px;background:rgba(59,165,93,.12);border:1px dashed rgba(59,165,93,.6);border-radius:12px;padding:6px 12px}
+.tpartner small{font-weight:700;color:var(--ok)}.tpartner>div{display:flex;gap:4px}
+.tcard.mini{width:34px;height:48px;border-radius:6px}.tcard.mini b,.tcard.mini i{font-size:14px}
+.tcard.hidc{background:repeating-linear-gradient(45deg,#ff2e9a 0 4px,#b0136a 4px 8px);color:#fff;border:2px solid #fff}
+.thand.hiding .tcardbtn:not(:disabled) .tcard{filter:brightness(.75);outline:2px dashed #ffcc33;outline-offset:2px}
+.tcardbtn{position:relative}.tcardbtn em{position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);font-style:normal;font-size:10px;font-weight:800;background:#ffcc33;color:#1a1a1a;border-radius:6px;padding:1px 5px}
+.tseat.partner span{color:#9ff0b6}
+.tsigb{position:absolute;top:-58px;left:50%;transform:translateX(-50%);background:#fff;color:#1a1a1a;border-radius:14px;padding:4px 10px;font-size:26px;display:flex;flex-direction:column;align-items:center;line-height:1.1;box-shadow:0 4px 14px rgba(0,0,0,.4);animation:tcin .25s;text-shadow:none;white-space:nowrap;z-index:5}
+.tsigb small{font-size:11px;font-weight:800}
+.tsigs{display:flex;flex-direction:column;align-items:center;gap:6px}
+.tsiglist{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;max-width:560px}
+.tsiglist button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 8px;border-radius:10px;background:var(--bg1);border:1px solid var(--line);font-size:22px;min-width:64px}
+.tsiglist button small{font-size:10px;color:var(--txt2);font-weight:700}.tsiglist button:hover{border-color:var(--acc)}

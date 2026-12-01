@@ -36,9 +36,39 @@ function stopScore(st){
   st.phase = 'score'; J.setDeadline(T_STOP_SCORE); J.push();
 }
 function stopReview(st){ st.phase = 'review'; J.setDeadline(T_STOP_REVIEW); J.push(); }
-App.registerGame('stop', { name: 'Stop', icon: '✋', desc: 'Sai uma letra e todo mundo preenche as categorias. Resposta única vale 10, repetida vale 5. A galera vota nas respostas duvidosas.', min: 2 }, {
-  start(st){ st.cats = J.shuffle(STOP_CATS).slice(0, 6); st.rounds = 5; st.round = 0; st.used = []; stopRound(st); },
+/* v6.41: temas do Stop à vontade — qualquer um na sala de espera sugere, quem abriu tira/sorteia e escolhe as rodadas */
+const stopNormT = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+function stopCfg(st){ if(!st.cfgCats) st.cfgCats = (ls.get('telao-stopcats', null) || J.shuffle(STOP_CATS).slice(0, 6)).slice(0, 12); return st.cfgCats; }
+App.registerGame('stop', { name: 'Stop', icon: '✋', desc: 'Sai uma letra e todo mundo preenche os temas. Resposta única vale 10, repetida vale 5. A galera vota nas respostas duvidosas. Na sala de espera, coloquem os temas que quiserem.', min: 2 }, {
+  lobby(st){
+    const host = J.amHost(), rounds = st.cfgRounds || 5;
+    if(host && !st.cfgCats){ stopCfg(st); setTimeout(() => J.st === st && J.push(), 0); }
+    const cats = st.cfgCats || [];
+    const sug = STOP_CATS.filter(c => !cats.some(x => J.norm(x) === J.norm(c)));
+    return `<div class="stcfg"><div class="gsec">Temas (${cats.length}/12)</div>
+      <div class="stcats">${cats.map((c, i) => `<span class="stcat">${esc(c)}${host ? `<button data-g="strem" data-i="${i}" title="Tirar">✕</button>` : ''}</span>`).join('') || '<span class="mut small">Nenhum tema ainda.</span>'}</div>
+      ${st.players.includes(S.me.id) ? `<form class="staddf" id="stAddF"><input class="inp" id="stAdd" maxlength="30" placeholder="Escreva um tema (ex.: Personagem de anime)" autocomplete="off" value="${esc(J2.stAdd || '')}"><button class="btn sec">Adicionar</button></form>` : ''}
+      ${host ? `<div class="stsug"><span class="mut small">Sugestões:</span>${sug.slice(0, 14).map(c => `<button class="chip" data-g="stsug" data-t="${esc(c)}">+ ${esc(c)}</button>`).join('')}</div>
+        <div class="stsug"><button class="btn sec sm" data-g="stshuf">🎲 Sortear 6</button><button class="btn sec sm" data-g="stclr">Limpar</button>
+        <span class="mut small" style="margin-left:8px">Rodadas:</span>${[3, 5, 8, 10].map(n => `<button class="chip ${rounds === n ? 'on' : ''}" data-g="strnd" data-n="${n}">${n}</button>`).join('')}</div>`
+        : `<p class="mut small">${rounds} rodadas · quem abriu pode tirar temas.</p>`}</div>`;
+  },
+  start(st){
+    const cats = (st.cfgCats || []).map(stopNormT).filter(Boolean);
+    if(cats.length < 2){ App.toast('Coloque pelo menos 2 temas.', true); st.phase = 'lobby'; J.push(); return; }
+    ls.set('telao-stopcats', cats);
+    st.cats = cats.slice(0, 12); st.rounds = st.cfgRounds || 5; st.round = 0; st.used = []; stopRound(st);
+  },
   act(st, uid, a){
+    if(st.phase === 'lobby'){
+      const cats = stopCfg(st);
+      if(a.a === 'stadd' && st.players.includes(uid)){ const t = stopNormT(a.txt); if(t && cats.length < 12 && !cats.some(x => J.norm(x) === J.norm(t))){ cats.push(t); J.push(); } }
+      else if(uid === st.host && a.a === 'strem'){ cats.splice(a.i | 0, 1); J.push(); }
+      else if(uid === st.host && a.a === 'stshuf'){ st.cfgCats = J.shuffle(STOP_CATS).slice(0, 6); J.push(); }
+      else if(uid === st.host && a.a === 'stclr'){ st.cfgCats = []; J.push(); }
+      else if(uid === st.host && a.a === 'strnd' && [3, 5, 8, 10].includes(a.n)){ st.cfgRounds = a.n; J.push(); }
+      return;
+    }
     if(a.a === 'stop' && st.phase === 'type' && st.players.includes(uid)){ st.stopper = uid; st.phase = 'stopping'; J.setDeadline(T_STOP_GRACE); J.push(); }
     else if(a.a === 'answers' && (st.phase === 'collect' || st.phase === 'stopping' || st.phase === 'type') && st.players.includes(uid) && a.round === st.round){
       const clean = {}; st.cats.forEach((c, ci) => { const v = String((a.ans || {})[ci] || '').trim().slice(0, 40); if(v) clean[ci] = v; });
@@ -83,6 +113,8 @@ App.registerGame('stop', { name: 'Stop', icon: '✋', desc: 'Sai uma letra e tod
       ${showPts ? J.scoreList(st) : ''}</div>`;
   },
   after(st, el){
+    const af = el.querySelector('#stAddF');
+    if(af){ const i = af.querySelector('#stAdd'); i.oninput = () => { J2.stAdd = i.value; }; i.onkeydown = e => e.stopPropagation(); af.onsubmit = e => { e.preventDefault(); const v = stopNormT(i.value); if(v){ J2.stAdd = ''; i.value = ''; J.act({ a: 'stadd', txt: v }); const ni = J.el && J.el.querySelector('#stAdd'); if(ni){ ni.value = ''; ni.focus(); } } }; }
     const key = st.id + ':' + st.round;
     J2.drafts[key] = J2.drafts[key] || {};
     el.querySelectorAll('[data-stin]').forEach(inp => {
@@ -97,6 +129,10 @@ App.registerGame('stop', { name: 'Stop', icon: '✋', desc: 'Sai uma letra e tod
     if(k === 'ststop'){ const key = st.id + ':' + st.round; J.act({ a: 'answers', round: st.round, ans: J2.drafts[key] || {} }); J.act({ a: 'stop' }); return true; }
     if(k === 'stveto'){ J.act({ a: 'veto', u: b.dataset.u, ci: +b.dataset.ci }); return true; }
     if(k === 'stnext'){ J.act({ a: 'next' }); return true; }
+    if(k === 'stsug'){ J.act({ a: 'stadd', txt: b.dataset.t }); return true; }
+    if(k === 'strem'){ J.act({ a: 'strem', i: +b.dataset.i }); return true; }
+    if(k === 'stshuf' || k === 'stclr'){ J.act({ a: k }); return true; }
+    if(k === 'strnd'){ J.act({ a: 'strnd', n: +b.dataset.n }); return true; }
   },
 });
 function stopHint(st, el){
@@ -182,13 +218,32 @@ const manilhaOf = vira => (vira.r + 1) % 10;
 const power = (c, man) => c.r === man ? 100 + c.s : c.r;
 const teamOf = (st, seat) => seat % 2;
 const seatOf = (st, uid) => st.seats.indexOf(uid);
-function tSend(uid, hand, st){
-  if(uid === S.me.id){ J2.myHand = hand.slice(); J2.myHandGid = st.id + ':' + st.handNo; return; }
-  sendToUser(uid, 'game-priv', { gid: st.id, handNo: st.handNo, hand });
+// v6.41: sinais para o parceiro (só ele vê), como na mesa de verdade
+const T_SIGNS = [['zap', '😉', 'Tenho o Zap'], ['copas', '🤨', 'Tenho Copas'], ['espadilha', '😏', 'Tenho Espadilha'], ['ouros', '😛', 'Tenho Pica-fumo'],
+  ['tres', '😬', 'Tenho Três'], ['dois', '😗', 'Tenho Dois'], ['as', '😮', 'Tenho Ás'], ['nada', '😒', 'Não tenho nada'], ['truca', '👊', 'Pode trucar!'], ['corre', '🏃', 'Corre!']];
+const partnerSeat = (st, seat) => st.seats.length === 4 && seat >= 0 ? (seat + 2) % 4 : -1;
+function tSend(uid, hand, st, partner){
+  if(uid === S.me.id){ J2.myHand = hand.slice(); J2.myHandGid = st.id + ':' + st.handNo; J2.partner = partner ? { hand: partner.slice(), gid: st.id + ':' + st.handNo } : J2.partner; return; }
+  sendToUser(uid, 'game-priv', partner ? { gid: st.id, handNo: st.handNo, hand, partner } : { gid: st.id, handNo: st.handNo, hand });
+}
+// mostra a mão do parceiro para a dupla que foi trucada (ou que está na mão de onze)
+function tReveal(st, team){
+  if(st.seats.length !== 4 || !J2.hands) return;
+  st.seats.forEach((u, i) => { if(teamOf(st, i) === team) tSend(u, J2.hands[i] || [], st, J2.hands[partnerSeat(st, i)] || []); });
+  J.render();
 }
 App.onGamePriv = pl => {
   const st = J.st; if(!st || !pl || pl.gid !== st.id) return;
-  J2.myHand = pl.hand || []; J2.myHandGid = st.id + ':' + pl.handNo; J.render();
+  if(pl.tsig){
+    const me = seatOf(st, S.me.id), ps = partnerSeat(st, me);
+    if(ps < 0 || st.seats[ps] !== pl.from || !T_SIGNS.some(x => x[0] === pl.tsig)) return;
+    J2.sig = { k: pl.tsig, from: pl.from, at: Date.now() }; J.render(); setTimeout(() => J.render(), 6200);
+    if(navigator.vibrate) try{ navigator.vibrate(40); }catch(e){}
+    return;
+  }
+  J2.myHand = pl.hand || []; J2.myHandGid = st.id + ':' + pl.handNo;
+  if(pl.partner) J2.partner = { hand: pl.partner, gid: st.id + ':' + pl.handNo };
+  J.render();
 };
 function tNewHand(st){
   if(st.pts[0] >= 12 || st.pts[1] >= 12){ tFinish(st); return; }
@@ -201,13 +256,17 @@ function tNewHand(st){
   st.seats.forEach((u, i) => { J2.hands[i] = [deck.pop(), deck.pop(), deck.pop()]; });
   st.counts = st.seats.map(() => 3);
   st.vazas = []; st.table = []; st.lastTable = null; st.lead = (st.dealer + 1) % n; st.turnSeat = st.lead;
-  st.onze = st.pts[0] === 11 || st.pts[1] === 11;
-  st.value = st.onze ? 3 : 1; st.raise = null; st.lastRaiseTeam = -1; st.handWin = null;
-  st.phase = 'play'; J.setDeadline(T_PLAY);
-  st.seats.forEach((u, i) => tSend(u, J2.hands[i], st));
+  // mão de onze: a dupla com 11 vê as cartas do parceiro e decide se joga (vale 3) ou corre (o outro time leva 1).
+  // Mão de ferro (os dois com 11): joga valendo 1, sem truco.
+  const t11 = [0, 1].filter(t => st.pts[t] === 11);
+  st.onze = t11.length > 0; st.ferro = t11.length === 2; st.onzeTeam = t11.length === 1 ? t11[0] : -1;
+  st.value = st.onzeTeam >= 0 ? 3 : 1; st.raise = null; st.lastRaiseTeam = -1; st.handWin = null;
+  st.phase = st.onzeTeam >= 0 ? 'onze' : 'play'; J.setDeadline(st.onzeTeam >= 0 ? T_RAISE : T_PLAY);
+  J2.partner = null;
+  st.seats.forEach((u, i) => tSend(u, J2.hands[i], st, st.onzeTeam >= 0 && teamOf(st, i) === st.onzeTeam && n === 4 ? J2.hands[partnerSeat(st, i)] : null));
   J.push();
   // quem entrar atrasado no canal privado recebe de novo
-  setTimeout(() => { if(J.st && J.st.id === st.id && J.st.handNo === st.handNo && J2.hands) st.seats.forEach((u, i) => u !== S.me.id && tSend(u, J2.hands[i], st)); }, 1500);
+  setTimeout(() => { if(J.st && J.st.id === st.id && J.st.handNo === st.handNo && J2.hands) st.seats.forEach((u, i) => u !== S.me.id && tSend(u, J2.hands[i], st, st.phase === 'onze' && teamOf(st, i) === st.onzeTeam && n === 4 ? J2.hands[partnerSeat(st, i)] : null)); }, 1500);
 }
 function tHandWinner(v){
   const w = [0, 0]; v.forEach(x => { if(x >= 0) w[x]++; });
@@ -231,16 +290,17 @@ function tFinish(st){
   J.endGame();
 }
 function tShout(st, text, uid){ st.shout = { text, uid, at: Date.now() }; }
-function tPlay(st, seat, idx){
+function tPlay(st, seat, idx, hide){
   const hand = J2.hands[seat] || []; const card = hand[idx]; if(!card) return;
   hand.splice(idx, 1); st.counts[seat] = hand.length;
-  st.table.push({ seat, c: card });
+  // carta escondida (encoberta): só a partir da 2ª vaza, não vale nada e ninguém vê qual era
+  st.table.push(hide && st.vazas.length >= 1 ? { seat, hid: true } : { seat, c: card });
   tSend(st.seats[seat], hand, st);
   const n = st.seats.length;
   if(st.table.length < n){ st.turnSeat = (seat + 1) % n; J.setDeadline(T_PLAY); J.push(); return; }
   // fecha a vaza
-  let best = null, bestP = -1, tie = false;
-  st.table.forEach(t => { const p = power(t.c, st.man); if(p > bestP){ bestP = p; best = t; tie = false; } else if(p === bestP && teamOf(st, t.seat) !== teamOf(st, best.seat)) tie = true; });
+  let best = null, bestP = -2, tie = false;
+  st.table.forEach(t => { const p = t.hid ? -1 : power(t.c, st.man); if(p > bestP){ bestP = p; best = t; tie = false; } else if(p === bestP && teamOf(st, t.seat) !== teamOf(st, best.seat)) tie = true; });
   const res = tie ? -1 : teamOf(st, best.seat);
   st.vazas.push(res); st.lastTable = { cards: st.table, win: tie ? null : best.seat };
   st.table = [];
@@ -250,31 +310,73 @@ function tPlay(st, seat, idx){
   st.lead = tie ? st.lead : best.seat; st.turnSeat = st.lead;
   J.setDeadline(T_PLAY); J.push();
 }
-App.registerGame('truco', { name: 'Truco', icon: '🃏', desc: 'Truco paulista com vira e manilha. 2 pessoas (um contra um) ou 4 (duplas: quem senta na frente é seu parceiro). Quem fizer 12 tentos ganha.', min: 2 }, {
+function tTeams(st){
+  // duplas escolhidas na sala de espera (ou alternando pela ordem de entrada)
+  st.tteam = st.tteam || {};
+  const last = J2.lastTeams || {};
+  st.players.forEach((u, i) => { if(st.tteam[u] !== 0 && st.tteam[u] !== 1) st.tteam[u] = last[u] === 0 || last[u] === 1 ? last[u] : i % 2; });
+  Object.keys(st.tteam).forEach(u => { if(!st.players.includes(u)) delete st.tteam[u]; });
+  return st.tteam;
+}
+App.registerGame('truco', { name: 'Truco', icon: '🃏', desc: 'Truco paulista com vira e manilha. 2 pessoas (um contra um) ou 4 em duplas (escolham as duplas aqui). Quem fizer 12 tentos ganha. Tem sinal pro parceiro, carta escondida, correr e mão de onze.', min: 2 }, {
+  lobby(st){
+    if(st.players.length !== 4) return `<p class="mut small">${st.players.length < 4 ? `Com 4 pessoas dá para jogar em duplas (faltam ${4 - st.players.length}).` : 'Truco é com 2 ou 4 pessoas.'}</p>`;
+    const host = J.amHost(), tt = host ? tTeams(st) : (st.tteam || {});
+    if(host && !st._tteamSent){ st._tteamSent = 1; setTimeout(() => J.st === st && J.push(), 0); }
+    const col = t => `<div class="ttcol t${t}"><b>${t === 0 ? 'Dupla 1' : 'Dupla 2'}</b>${st.players.filter(u => tt[u] === t).map(u => `<button class="ttp" ${host ? `data-g="tteam" data-u="${u}"` : 'disabled'}>${avatar(prof(u), 'xs')}<span>${J.nm(u)}</span>${host ? '<i>⇄</i>' : ''}</button>`).join('')}</div>`;
+    const ok = st.players.filter(u => tt[u] === 0).length === 2;
+    return `<div class="ttpick"><div class="gsec">Duplas</div><div class="ttcols">${col(0)}${col(1)}</div>
+      ${host ? `<div class="stsug"><span class="mut small">Clique num nome para trocar de dupla.</span><button class="btn sec sm" data-g="tshufteam">🎲 Sortear duplas</button></div>` : ''}
+      ${ok ? '' : '<p class="mut small" style="color:var(--warn)">Cada dupla precisa ter 2 pessoas.</p>'}</div>`;
+  },
   start(st){
     if(st.players.length !== 2 && st.players.length !== 4){ App.toast('Truco precisa de 2 ou 4 jogadores. Tire ou chame alguém.', true); st.phase = 'lobby'; J.push(); return; }
-    st.seats = J.shuffle(st.players); st.pts = [0, 0]; st.dealer = -1; st.handNo = 0;
+    if(st.players.length === 4){
+      const tt = tTeams(st), a = J.shuffle(st.players.filter(u => tt[u] === 0)), b = J.shuffle(st.players.filter(u => tt[u] === 1));
+      if(a.length !== 2 || b.length !== 2){ App.toast('Cada dupla precisa ter 2 pessoas.', true); st.phase = 'lobby'; J.push(); return; }
+      J2.lastTeams = Object.assign({}, tt);
+      st.seats = Math.random() < 0.5 ? [a[0], b[0], a[1], b[1]] : [b[0], a[0], b[1], a[1]];
+    } else st.seats = J.shuffle(st.players);
+    st.pts = [0, 0]; st.dealer = -1; st.handNo = 0;
     tNewHand(st);
   },
   act(st, uid, a){
+    if(st.phase === 'lobby'){
+      if(uid !== st.host || st.players.length !== 4) return;
+      const tt = tTeams(st);
+      if(a.a === 'tteam' && st.players.includes(a.u)){
+        // troca com alguém da outra dupla para continuar 2 e 2
+        const to = 1 - tt[a.u], other = st.players.filter(u => tt[u] === to);
+        tt[a.u] = to; if(other.length >= 2) tt[other[other.length - 1]] = 1 - to;
+        J.push();
+      } else if(a.a === 'tshufteam'){ J.shuffle(st.players).forEach((u, i) => tt[u] = i % 2); J.push(); }
+      return;
+    }
     const seat = seatOf(st, uid); if(seat < 0) return;
     const team = teamOf(st, seat);
-    if(a.a === 'tplay' && st.phase === 'play' && !st.raise && st.turnSeat === seat) tPlay(st, seat, a.i | 0);
+    if(a.a === 'onze' && st.phase === 'onze' && team === st.onzeTeam){
+      if(a.go){ st.phase = 'play'; tShout(st, 'Vamos jogar! (vale 3)', uid); J.setDeadline(T_PLAY); J.push(); }
+      else { st.value = 1; tShout(st, 'CORREU! 🏃', uid); tEndHand(st, 1 - team, 'correu'); }
+      return;
+    }
+    if(a.a === 'tfold' && st.phase === 'play' && !st.raise && st.turnSeat === seat){ tShout(st, 'CORREU! 🏃', uid); tEndHand(st, 1 - team, 'correu'); return; }
+    if(a.a === 'tplay' && st.phase === 'play' && !st.raise && st.turnSeat === seat) tPlay(st, seat, a.i | 0, !!a.hide);
     else if(a.a === 'truco' && st.phase === 'play' && !st.raise && !st.onze && st.turnSeat === seat && st.value < 12 && st.lastRaiseTeam !== team){
       const to = st.value === 1 ? 3 : st.value + 3;
-      st.raise = { team, to, by: uid }; tShout(st, RAISE_NAME[to], uid); J.setDeadline(T_RAISE); J.push();
+      st.raise = { team, to, by: uid }; tShout(st, RAISE_NAME[to], uid); J.setDeadline(T_RAISE); J.push(); tReveal(st, 1 - team);
     }
     else if(a.a === 'tresp' && st.phase === 'play' && st.raise && team !== st.raise.team){
       if(a.r === 'accept'){ st.value = st.raise.to; st.lastRaiseTeam = st.raise.team; st.raise = null; tShout(st, 'DESCE! 👊', uid); J.setDeadline(T_PLAY); J.push(); }
       else if(a.r === 'run'){ tShout(st, 'CORREU! 🏃', uid); tEndHand(st, st.raise.team, 'correu'); }
       else if(a.r === 'raise' && st.raise.to < 12){
         st.value = st.raise.to; st.lastRaiseTeam = st.raise.team;
-        const to = st.value + 3; st.raise = { team, to, by: uid }; tShout(st, RAISE_NAME[to], uid); J.setDeadline(T_RAISE); J.push();
+        const to = st.value + 3; st.raise = { team, to, by: uid }; tShout(st, RAISE_NAME[to], uid); J.setDeadline(T_RAISE); J.push(); tReveal(st, 1 - team);
       }
     }
   },
   tick(st){
     if(st.phase === 'handEnd'){ tNewHand(st); return; }
+    if(st.phase === 'onze'){ st.phase = 'play'; tShout(st, 'Vamos jogar! (vale 3)'); J.setDeadline(T_PLAY); J.push(); return; }
     if(st.phase !== 'play') return;
     if(!J2.hands || J2.handsGid !== st.id){ J.feed({ sys: 'Quem dava as cartas saiu da call, então a partida acabou.' }); tFinish(st); return; }
     if(!st.seats.every(u => pres().includes(u))){ J.feed({ sys: 'Alguém saiu da call, então a partida acabou.' }); tFinish(st); return; }
@@ -294,13 +396,20 @@ App.registerGame('truco', { name: 'Truco', icon: '🃏', desc: 'Truco paulista c
     const seatsHtml = st.seats.map((u, i) => {
       const p = pos(i), turn = st.phase === 'play' && st.turnSeat === i && !st.raise;
       const played = shown.find(t => t.seat === i);
-      return `<div class="tseat ${p} ${turn ? 'turn' : ''} t${teamOf(st, i)}">${avatar(prof(u), 'sm')}<span>${J.nm(u)}</span>${i !== me ? `<div class="tbacks">${'<span class="tback"></span>'.repeat(st.counts ? st.counts[i] : 0)}</div>` : ''}
-        ${played ? `<div class="tplayed ${p}">${card(played.c, st.lastTable && st.lastTable.win === i && shown === st.lastTable.cards ? 'win' : '')}</div>` : ''}</div>`;
+      const sig = J2.sig && J2.sig.from === u && i === partnerSeat(st, me) && Date.now() - J2.sig.at < 6000 ? T_SIGNS.find(x => x[0] === J2.sig.k) : null;
+      return `<div class="tseat ${p} ${turn ? 'turn' : ''} t${teamOf(st, i)} ${i === partnerSeat(st, me) ? 'partner' : ''}">${avatar(prof(u), 'sm')}<span>${J.nm(u)}${i === partnerSeat(st, me) ? ' 🤝' : ''}</span>${i !== me ? `<div class="tbacks">${'<span class="tback"></span>'.repeat(st.counts ? st.counts[i] : 0)}</div>` : ''}
+        ${sig ? `<div class="tsigb">${sig[1]}<small>${esc(sig[2])}</small></div>` : ''}
+        ${played ? `<div class="tplayed ${p}">${played.hid ? '<span class="tcard hidc" title="Carta escondida"><b>?</b></span>' : card(played.c, st.lastTable && st.lastTable.win === i && shown === st.lastTable.cards ? 'win' : '')}</div>` : ''}</div>`;
     }).join('');
     const myHand = J2.myHandGid === st.id + ':' + st.handNo ? J2.myHand : [];
     const myTurn = st.phase === 'play' && st.turnSeat === me && !st.raise;
     const canTruco = myTurn && !st.onze && st.value < 12 && st.lastRaiseTeam !== myTeam;
     const facing = st.phase === 'play' && st.raise && me >= 0 && teamOf(st, me) !== st.raise.team;
+    const onzeMine = st.phase === 'onze' && me >= 0 && myTeam === st.onzeTeam;
+    const pHand = (facing || onzeMine) && J2.partner && J2.partner.gid === st.id + ':' + st.handNo ? J2.partner.hand : null;
+    const canHide = myTurn && st.vazas.length >= 1;
+    if(!canHide) J2.hide = false;
+    const pSeat = partnerSeat(st, me);
     const shoutNew = st.shout && Date.now() - st.shout.at < 2600;
     return `<div class="gtruco">
       <div class="tscore"><div class="tteam ${myTeam === 0 ? 'mine' : ''}"><small>${myTeam === 0 && me >= 0 ? 'Nós' : 'Time 1'}</small><b>${st.pts[0]}</b><span>${teamName(0)}</span></div>
@@ -311,11 +420,16 @@ App.registerGame('truco', { name: 'Truco', icon: '🃏', desc: 'Truco paulista c
         ${shoutNew ? `<div class="tshout" data-at="${st.shout.at}">${esc(st.shout.text)}<small>${st.shout.uid ? J.nm(st.shout.uid) : ''}</small></div>` : ''}
         ${st.phase === 'handEnd' && st.handWin ? `<div class="thandend">${st.handWin.team < 0 ? 'Empatou tudo, ninguém marcou' : `${st.handWin.team === myTeam && me >= 0 ? 'Vocês' : teamName(st.handWin.team)} ${st.handWin.team === myTeam && me >= 0 ? 'levaram' : 'levou'} <b>+${st.handWin.value}</b>${st.handWin.why === 'correu' ? ' (o outro time correu)' : ''}`}</div>` : ''}
       </div>
-      ${me >= 0 ? `<div class="thand">${myHand.map((c, i) => `<button class="tcardbtn" data-g="tplay" data-i="${i}" ${myTurn ? '' : 'disabled'}>${card(c)}</button>`).join('') || '<span class="mut small">Esperando as cartas…</span>'}</div>
-        <div class="tacts">${facing ? `<b>${J.nm(st.raise.by)} pediu ${RAISE_NAME[st.raise.to].replace('!', '')}!</b><button class="btn ok" data-g="tresp" data-r="accept">Aceitar</button><button class="btn sec" data-g="tresp" data-r="run">Correr</button>${st.raise.to < 12 ? `<button class="btn tbig" data-g="tresp" data-r="raise">${RAISE_NAME[st.raise.to + 3]}</button>` : ''}`
+      ${pHand ? `<div class="tpartner"><small>🤝 Cartas de ${J.nm(st.seats[pSeat])} (só a sua dupla vê)</small><div>${pHand.map(c => card(c, 'mini')).join('') || '<span class="mut small">sem cartas</span>'}</div></div>` : ''}
+      ${me >= 0 ? `<div class="thand ${J2.hide ? 'hiding' : ''}">${myHand.map((c, i) => `<button class="tcardbtn" data-g="tplay" data-i="${i}" ${myTurn ? '' : 'disabled'}>${card(c)}${J2.hide ? '<em>esconder</em>' : ''}</button>`).join('') || '<span class="mut small">Esperando as cartas…</span>'}</div>
+        <div class="tacts">${onzeMine ? `<b>Mão de onze!</b> <span class="mut small">${pHand ? 'Vocês veem as cartas um do outro.' : ''} Jogar vale 3; correr dá 1 para eles.</span><button class="btn ok" data-g="tonze" data-go="1">Jogar</button><button class="btn sec" data-g="tonze" data-go="0">Correr</button>`
+          : st.phase === 'onze' ? `<span class="mut">Mão de onze: ${esc(teamName(st.onzeTeam))} ${st.seats.length === 4 ? 'estão decidindo' : 'está decidindo'} se joga…</span>`
+          : facing ? `<b>${J.nm(st.raise.by)} pediu ${RAISE_NAME[st.raise.to].replace('!', '')}!</b><button class="btn ok" data-g="tresp" data-r="accept">Aceitar</button><button class="btn sec" data-g="tresp" data-r="run">Correr</button>${st.raise.to < 12 ? `<button class="btn tbig" data-g="tresp" data-r="raise">${RAISE_NAME[st.raise.to + 3]}</button>` : ''}`
           : st.raise ? `<span class="mut">Esperando a resposta do ${RAISE_NAME[st.raise.to].replace('!', '')}…</span>`
-          : myTurn ? `<span class="tyour">Sua vez de jogar</span>${canTruco ? `<button class="btn tbig" data-g="truco">${RAISE_NAME[st.value === 1 ? 3 : st.value + 3]}</button>` : ''}`
-          : st.phase === 'play' ? `<span class="mut">Vez de ${J.nm(st.seats[st.turnSeat])}</span>` : ''}</div>` : '<p class="mut small">Você está assistindo.</p>'}
+          : myTurn ? `<span class="tyour">Sua vez de jogar</span>${canTruco ? `<button class="btn tbig" data-g="truco">${RAISE_NAME[st.value === 1 ? 3 : st.value + 3]}</button>` : ''}${canHide ? `<button class="btn ${J2.hide ? '' : 'sec'} sm" data-g="thide" title="Jogar a carta virada: não vale nada e ninguém vê">🙈 ${J2.hide ? 'Escondendo: escolha a carta' : 'Esconder carta'}</button>` : ''}<button class="btn sec sm" data-g="tfold" title="Desistir desta mão: o outro time leva o que ela vale">🏃 Correr</button>`
+          : st.phase === 'play' ? `<span class="mut">Vez de ${J.nm(st.seats[st.turnSeat])}</span>` : ''}</div>
+        ${pSeat >= 0 && (st.phase === 'play' || st.phase === 'onze') ? `<div class="tsigs"><button class="btn sec sm" data-g="tsigopen">🤫 Sinal pro parceiro</button>${J2.sigOpen ? `<div class="tsiglist">${T_SIGNS.map(([k, e, l]) => `<button data-g="tsig" data-k="${k}" title="${esc(l)}">${e}<small>${esc(l)}</small></button>`).join('')}</div>` : ''}</div>` : ''}`
+        : '<p class="mut small">Você está assistindo.</p>'}
       ${(st.feed || []).filter(f => f.sys).slice(-1).map(f => `<p class="mut small">${esc(f.sys)}</p>`).join('')}</div>`;
   },
   endExtra(st){ const tn = t => st.seats.filter((u, i) => i % 2 === t).map(u => J.nm(u)).join(' e '); return st.winTeam === undefined ? '' : `<div class="truend">🃏 <b>${tn(st.winTeam)}</b> ganhou de <b>${st.pts[st.winTeam]}</b> a <b>${st.pts[1 - st.winTeam]}</b></div>`; },
@@ -323,7 +437,20 @@ App.registerGame('truco', { name: 'Truco', icon: '🃏', desc: 'Truco paulista c
     if(st.shout && st.shout.at !== J2.shownShout && Date.now() - st.shout.at < 2600){ J2.shownShout = st.shout.at; App.sfx && App.sfx('screen'); if(navigator.vibrate) try{ navigator.vibrate(60); }catch(e){} }
   },
   click(k, b){
-    if(k === 'tplay'){ J.act({ a: 'tplay', i: +b.dataset.i }); return true; }
+    if(k === 'tplay'){ J.act({ a: 'tplay', i: +b.dataset.i, hide: !!J2.hide }); J2.hide = false; return true; }
+    if(k === 'thide'){ J2.hide = !J2.hide; J.render(); return true; }
+    if(k === 'tfold'){ confirmBox('Correr desta mão?', 'O outro time leva os pontos que ela vale agora.', 'Correr').then(ok => ok && J.act({ a: 'tfold' })); return true; }
+    if(k === 'tonze'){ J.act({ a: 'onze', go: b.dataset.go === '1' }); return true; }
+    if(k === 'tteam'){ J.act({ a: 'tteam', u: b.dataset.u }); return true; }
+    if(k === 'tshufteam'){ J.act({ a: 'tshufteam' }); return true; }
+    if(k === 'tsigopen'){ J2.sigOpen = !J2.sigOpen; J.render(); return true; }
+    if(k === 'tsig'){
+      const st = J.st, me = seatOf(st, S.me.id), ps = partnerSeat(st, me); if(ps < 0) return true;
+      if(Date.now() - (J2.sigSent || 0) < 1200) return true;
+      J2.sigSent = Date.now(); J2.sigOpen = false;
+      sendToUser(st.seats[ps], 'game-priv', { gid: st.id, tsig: b.dataset.k, from: S.me.id });
+      App.toast('Sinal enviado para ' + prof(st.seats[ps]).display_name + ' 🤫'); J.render(); return true;
+    }
     if(k === 'truco'){ J.act({ a: 'truco' }); return true; }
     if(k === 'tresp'){ J.act({ a: 'tresp', r: b.dataset.r }); return true; }
   },
