@@ -2358,7 +2358,7 @@ grant execute on function public.feed_view(uuid), public.feed_list(text, uuid, t
 
 -- v6.21: jogos novos no ranking
 alter table public.game_scores drop constraint if exists game_scores_game_check;
-alter table public.game_scores add constraint game_scores_game_check check (game in ('rabisco','quiz','provavel','stop','quemsou','truco','forca','naval','musica','telefone'));
+alter table public.game_scores add constraint game_scores_game_check check (game ~ '^[a-z0-9_]{2,20}$');   -- qualquer jogo do Telão (não quebra quando entra jogo novo)
 
 -- =====================================================================
 -- v6.23: FEED COM ATÉ 5 CLIPES POR POST e SELO DE VERIFICADO (100 seguidores)
@@ -2643,7 +2643,7 @@ grant execute on function public.can_mod_reports(uuid), public.resolve_report(uu
 
 -- v6.27: jogos novos no ranking
 alter table public.game_scores drop constraint if exists game_scores_game_check;
-alter table public.game_scores add constraint game_scores_game_check check (game in ('rabisco','quiz','provavel','stop','quemsou','truco','forca','naval','musica','telefone'));
+alter table public.game_scores add constraint game_scores_game_check check (game ~ '^[a-z0-9_]{2,20}$');   -- qualquer jogo do Telão (não quebra quando entra jogo novo)
 
 -- =====================================================================
 -- v6.30: FIXAR CONVERSAS (DMs e grupos no topo da lista, até 10)
@@ -3359,7 +3359,7 @@ grant execute on function public.server_public(text) to anon, authenticated;
 
 -- jogos novos no ranking
 alter table public.game_scores drop constraint if exists game_scores_game_check;
-alter table public.game_scores add constraint game_scores_game_check check (game in ('rabisco','quiz','provavel','stop','quemsou','truco','forca','naval','musica','telefone','domino','uno','mimica','velha'));
+alter table public.game_scores add constraint game_scores_game_check check (game ~ '^[a-z0-9_]{2,20}$');   -- qualquer jogo do Telão (não quebra quando entra jogo novo)
 
 -- =====================================================================
 -- v6.40: AVISOS COM O TELÃO FECHADO (notificação push no celular e no navegador do PC)
