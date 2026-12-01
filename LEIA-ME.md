@@ -575,3 +575,20 @@ O "Spotify direto" (com Ouvir junto) continua opcional e só aparece se você co
   - Só funciona compartilhando a **tela inteira** (não uma janela).
   - Para parar: botão **Parar** (aparece no topo), **Ctrl+Shift+F12**, o menu da bandeja, parar de compartilhar ou sair da call. Acaba sozinho depois de 1 hora.
   - Os comandos vão direto de um PC para o outro pela conexão da própria call. Programas abertos "como administrador" não aceitam o controle (proteção do Windows).
+
+# Versão 6.40: avisos com o Telão fechado e overlay no jogo
+
+**Precisa rodar o `supabase.sql` novo no Supabase.** O overlay precisa do **app do Windows 1.4.0** (atualiza sozinho).
+
+- **Avisos com o Telão fechado (push):** DM, mensagem de grupo, menção (@você, @cargo, @todos, @aqui) e "Fulano está te chamando" chegam no celular e no navegador do PC mesmo com o Telão fechado.
+  - **Uma vez só, o admin ativa:** Configurações → Notificações → **Ativar avisos para todos** (cria as chaves e guarda no banco).
+  - Depois, cada pessoa liga no próprio aparelho: Configurações → Notificações → **Avisar neste aparelho** (o Telão também pergunta uma vez).
+  - **iPhone:** só funciona com o Telão instalado na Tela de Início (Compartilhar → Adicionar à Tela de Início) e aberto por lá.
+  - Quem está com o Telão aberto e na frente não recebe o aviso de fora (já recebe o de dentro). Status **Não perturbe** não recebe.
+  - Os tipos (DM, menção, chamada) seguem as chaves de "Me avise sobre".
+  - Tocar no aviso abre a conversa certa; no aviso de chamada, já entra na call.
+  - No app do Windows os avisos continuam vindo pela bandeja (fechar a janela só esconde o Telão).
+  - Por dentro: o banco chama o `/api/push` do site pela extensão **pg_net** (o `supabase.sql` liga ela). Se aparecer aviso de pg_net ao rodar o SQL, ligue em Database → Extensions → pg_net e rode de novo.
+- **Overlay no jogo (app do Windows):** mostra por cima do jogo quem está na call e quem está falando (bolinha verde). Configurações → Voz e vídeo → **Overlay no jogo**: canto da tela, todos ou só quem fala, tamanho e transparência. **Ctrl+Shift+O** liga/desliga de dentro do jogo. Some quando o Telão está na frente e não aparece na sua transmissão de tela.
+  - Jogos em **tela cheia exclusiva** não deixam nada por cima: use **Tela cheia em janela / Janela sem bordas** no jogo (no Fortnite: Modo de janela → Tela cheia em janela).
+- **Legendas ao vivo retiradas** das chamadas (botão nas Atividades e opções em Acessibilidade).

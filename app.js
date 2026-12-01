@@ -9,7 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const COLORS = ['#5865f2','#eb459e','#3ba55c','#faa61a','#ed4245','#f47b67','#1abc9c','#9b59b6','#e67e22','#607d8b'];
 const ls = { get(k,d){ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 
-const APP_VERSION = '6.39';
+const APP_VERSION = '6.40';
 const S = {
   me: null, profiles: new Map(), servers: [], channels: new Map(), members: new Map(),
   friends: [], dms: [], dmActivity: ls.get('telao-dmact', {}), online: new Set(),
@@ -176,6 +176,8 @@ function boot(){
   if(/[?&]desktop=1/.test(location.search)){ history.replaceState(null, '', location.pathname + location.hash); document.documentElement.classList.add('desktop'); }
   if(window.telaoDesktop) document.documentElement.classList.add('desktop');
   if(m){ S.pendingInvite = m[1].toLowerCase(); history.replaceState(null, '', location.pathname); }
+  const po = location.hash.match(/^#(canal|call)=([0-9a-z-]{2,40})/i);
+  if(po){ S.pendingOpen = { cid: po[2], call: po[1] === 'call' }; history.replaceState(null, '', location.pathname); }
   App.sb.auth.onAuthStateChange((ev, session) => {
     if(ev === 'PASSWORD_RECOVERY') setTimeout(newPasswordModal, 800);
     if(ev === 'SIGNED_OUT'){ location.reload(); return; }
@@ -334,6 +336,7 @@ async function start(session){
   else if(saved && saved.kind === 'home' && (!saved.dm || privOf(saved.dm))) S.route = saved;
   await go(S.route, true);
   if(S.pendingInvite) inviteJoinPrompt(S.pendingInvite);
+  if(S.pendingOpen) setTimeout(() => { const po = S.pendingOpen; S.pendingOpen = null; App.openPush && App.openPush(po); }, 400);
   if(S.plusReturn) handlePlusReturn(S.plusReturn);
   checkVersion();
 }
@@ -630,6 +633,7 @@ const isDnd = () => S.myStatus === 'dnd' || !!(App.streamerOn && App.streamerOn(
 function notify(title, body, cid){
   if(isDnd()) return;
   if(!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  if(ls.get('telao-push', '') === 'on' && !window.telaoDesktop) return;   // v6.40: o aviso de fora (push) já chega, sem repetir
   try{
     const n = new Notification(title, { body: body.slice(0,140), icon:'/icons/icon-192.png', tag: cid });
     n.onclick = () => { window.focus(); const ch = findChannel(cid); if(ch) openChannel(ch); n.close(); };
@@ -2053,13 +2057,13 @@ async function joinVoice(ch){
   if(ch.kind === 'dm'){
     const other = dmOther(ch);
     const there = voiceUsers(ch).some(m => m.user_id === other);
-    if(!there) sendToUser(other, 'ring', { channel_id: ch.id, from: S.me.id });
+    if(!there){ sendToUser(other, 'ring', { channel_id: ch.id, from: S.me.id }); App.sb.rpc('push_ring', { p_channel: ch.id }).then(() => {}, () => {}); }
     if(S.route.kind === 'home' && S.route.dm === ch.id) renderMain(true);
   }
   if(ch.kind === 'group'){
     const there = new Set(voiceUsers(ch).map(m => m.user_id));
     // só toca para todo mundo se a chamada está começando agora
-    if(![...there].some(u => u !== S.me.id)) groupOthers(ch).forEach(u => sendToUser(u, 'ring', { channel_id: ch.id, from: S.me.id, group: true }));
+    if(![...there].some(u => u !== S.me.id)){ groupOthers(ch).forEach(u => sendToUser(u, 'ring', { channel_id: ch.id, from: S.me.id, group: true })); App.sb.rpc('push_ring', { p_channel: ch.id }).then(() => {}, () => {}); }
     if(S.route.kind === 'home' && S.route.dm === ch.id) renderMain(true);
   }
 }
@@ -2352,7 +2356,6 @@ function activitiesMenu(anchor){
     <div class="actsec">${ic('dice',15)} Jogos <small>todo mundo da chamada</small></div>
     <div class="gamegrid">${[['rabisco','🎨','Rabisco','desenhe e adivinhe'],['quiz','🧠','Quiz','10 perguntas'],['provavel','👀','Quem é mais provável','votação da galera'],['stop','✋','Stop','adedonha'],['quemsou','🤔','Quem sou eu?','descubra quem você é'],['truco','🃏','Truco','paulista, 2 ou 4'],['forca','🪢','Forca','adivinhe a palavra'],['musica','🎵','Quiz de música','adivinhe a música'],['telefone','📞','Telefone sem fio','escreve, desenha, adivinha'],['naval','🚢','Batalha naval','2 capitães'],['uno','🟥','Uno','cartas na mão'],['domino','🁫','Dominó','2 a 4 pessoas'],['mimica','🎭','Imagem & Ação','mímica em times'],['velha','⭕','Jogo da Velha','torneio']].filter(([k]) => k === 'rabisco' || k === 'quiz' || k === 'provavel' || (App.hasGame && App.hasGame(k))).map(([k,e,n,d]) => `<button data-newgame="${k}"><span>${e}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div>
     <button class="actbig" id="acRl"><span class="ai">🎡</span><div><b>Roleta / sorteio</b><small>Gire uma roda ou sorteie os times; todo mundo vê ao mesmo tempo</small></div></button>
-    <button class="actbig" id="acCap"><span class="ai">🗨️</span><div><b>Legendas ao vivo</b><small>Sua fala vira texto para todo mundo da chamada (acessibilidade)</small></div></button>
     <div class="actsec">${ic('music',15)} Soundboard <small>todos ouvem</small></div>
     <div class="sboard">${soundList().map(([id, e, n]) => `<button data-snd="${id}"><span>${e}</span>${n}</button>`).join('')}</div>
     <div class="actsec">${ic('smile',15)} Reações na tela</div>
@@ -2361,7 +2364,6 @@ function activitiesMenu(anchor){
   el.style.left = Math.max(8, Math.min(r.left - 140, innerWidth - 380)) + 'px';
   el.style.top = Math.max(8, r.top - el.offsetHeight - 10) + 'px';
   el.querySelector('#acWT').onclick = () => { closeMenu(); wtPrompt(); };
-  el.querySelector('#acCap').onclick = () => { closeMenu(); App.toggleCaptions(); };
   el.querySelector('#acRl').onclick = () => { closeMenu(); App.roleta && App.roleta(); };
   el.querySelectorAll('[data-newgame]').forEach(b => b.onclick = () => { closeMenu(); App.gameNew && App.gameNew(b.dataset.newgame); });
   el.querySelectorAll('[data-snd]').forEach(b => b.onclick = () => {
@@ -4527,122 +4529,10 @@ function speak(text){
   }catch(e){}
 }
 
-/* legendas ao vivo nas chamadas
-   v6.22: dois motores. No Chrome/Edge usa o reconhecimento de voz do navegador; se ele não funcionar
-   (app do Windows, Brave, Opera, Firefox, erro de rede…), troca sozinho para o Whisper rodando no próprio
-   computador (o mesmo da transcrição de áudios, baixado uma vez). */
-const CAP = { rec: null, on: false, lines: new Map(), engine: null, ac: null, proc: null, src: null, srcStream: null, queue: [], busy: false, watch: null };
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const CAP_DESKTOP = /Electron/i.test(navigator.userAgent) || !!window.telaoDesktop;
-const capLang = () => ({ en:'en-US', es:'es-ES' })[P.lang] || 'pt-BR';
-const CAP_JUNK = /amara\.org|legendas pela comunidade|inscreva-se|obrigad[oa] por assistir|^\W*$|^\[.*\]$|^\(.*\)$/i;
-function capSend(text, fin){
-  text = String(text || '').replace(/\s+/g, ' ').trim();
-  if(!text || CAP_JUNK.test(text) || !Voice.channel || !Voice.micEnabled()) return;
-  Voice.sendFx({ t:'cap', uid: S.me.id, text: text.slice(-160), fin });
-}
-function capBadge(msg){
-  let b = document.getElementById('capPill');
-  if(!CAP.on){ if(b) b.remove(); return; }
-  if(!b){ b = document.createElement('button'); b.id = 'capPill'; b.className = 'cappill'; b.onclick = () => App.toggleCaptions(); document.body.appendChild(b); }
-  b.innerHTML = `<span class="cc">CC</span><span>${esc(msg || (CAP.engine === 'whisper' ? 'Legendas ligadas (no computador)' : 'Legendas ligadas'))}</span><small>desligar</small>`;
-}
-function startCaptions(){
-  if(CAP.on) return true;
-  CAP.on = true;
-  if(SR && !CAP_DESKTOP && P.capEngine !== 'whisper') capStartSR(); else capStartWhisper();
-  capBadge();
-  return true;
-}
-function capStartSR(){
-  CAP.engine = 'sr';
-  const r = new SR(); r.continuous = true; r.interimResults = true; r.lang = capLang();
-  let last = 0, heard = false;
-  r.onresult = e => {
-    heard = true;
-    const res = e.results[e.results.length - 1], text = res[0].transcript.trim();
-    if(!res.isFinal && Date.now() - last < 600) return;
-    last = Date.now(); capSend(text, res.isFinal);
-  };
-  r.onaudiostart = () => { heard = true; };
-  r.onerror = ev => {
-    if(ev.error === 'not-allowed'){ stopCaptions(); App.toast('Permita o microfone para as legendas funcionarem.', true); return; }
-    if(['network', 'service-not-allowed', 'language-not-supported', 'audio-capture', 'bad-grammar'].includes(ev.error)){
-      r._dead = true; try{ r.abort(); }catch(e){}
-      if(CAP.on && CAP.rec === r){ CAP.rec = null; App.toast('O reconhecimento de voz deste navegador não funcionou. Trocando para o reconhecimento no próprio computador…'); capStartWhisper(); }
-    }
-  };
-  r.onend = () => { if(r._dead || !CAP.on || CAP.rec !== r) return; setTimeout(() => { if(CAP.on && CAP.rec === r) try{ r.start(); }catch(e){} }, 300); };
-  try{ r.start(); }catch(e){ capStartWhisper(); return; }
-  CAP.rec = r;
-  // se em 10 s o navegador nem começou a ouvir, ele está quebrado aqui: troca de motor
-  clearTimeout(CAP.watch);
-  CAP.watch = setTimeout(() => { if(CAP.on && CAP.rec === r && !heard){ r._dead = true; try{ r.abort(); }catch(e){} CAP.rec = null; capStartWhisper(); } }, 10000);
-}
-async function capStartWhisper(){
-  CAP.engine = 'whisper'; capBadge('Preparando as legendas…');
-  try{
-    if(!TRX.pipe) App.toast('Baixando o reconhecimento de voz (~75 MB, só na primeira vez)…');
-    await whisperPipe(pct => capBadge(`Baixando reconhecimento de voz ${pct}% (só na primeira vez)`));
-  }catch(e){ App.toast('Não deu para carregar o reconhecimento de voz: ' + (e.message || e), true); stopCaptions(); return; }
-  if(!CAP.on || CAP.engine !== 'whisper') return;
-  capBadge(); capHook();
-  clearInterval(CAP.rehook); CAP.rehook = setInterval(() => { if(CAP.on && CAP.engine === 'whisper' && Voice.micStream && CAP.srcStream !== Voice.micStream) capHook(); }, 3000);
-}
-function capHook(){
-  capUnhook();
-  const ms = Voice.micStream; if(!ms || !ms.getAudioTracks().length) return;
-  const ac = new (window.AudioContext || window.webkitAudioContext)();
-  const src = ac.createMediaStreamSource(new MediaStream(ms.getAudioTracks()));
-  const proc = ac.createScriptProcessor(4096, 1, 1);
-  const rate = ac.sampleRate, TH = 0.012;
-  let seg = [], segLen = 0, silent = 0, inSeg = false, pre = null;
-  proc.onaudioprocess = e => {
-    const d = e.inputBuffer.getChannelData(0);
-    if(!Voice.micEnabled()){ seg = []; segLen = 0; inSeg = false; return; }
-    let sum = 0; for(let i = 0; i < d.length; i += 4) sum += d[i] * d[i];
-    const rms = Math.sqrt(sum / (d.length / 4)), dur = d.length / rate;
-    if(rms > TH){ if(!inSeg){ inSeg = true; if(pre){ seg.push(pre); segLen += pre.length; } } silent = 0; }
-    else if(inSeg) silent += dur;
-    if(inSeg){ seg.push(new Float32Array(d)); segLen += d.length; }
-    else pre = new Float32Array(d);
-    if(inSeg && (silent > 0.7 || segLen / rate > 8)){
-      if(segLen / rate > 0.5){ const all = new Float32Array(segLen); let o = 0; seg.forEach(x => { all.set(x, o); o += x.length; }); capQueue(all, rate); }
-      seg = []; segLen = 0; silent = 0; inSeg = false;
-    }
-  };
-  src.connect(proc); proc.connect(ac.destination);
-  Object.assign(CAP, { ac, src, proc, srcStream: ms });
-}
-function capUnhook(){ try{ CAP.proc && (CAP.proc.onaudioprocess = null, CAP.proc.disconnect()); CAP.src && CAP.src.disconnect(); CAP.ac && CAP.ac.close(); }catch(e){} Object.assign(CAP, { ac: null, proc: null, src: null, srcStream: null }); }
-function capQueue(pcm, rate){
-  // 16 kHz para o Whisper
-  const ratio = rate / 16000, n = Math.floor(pcm.length / ratio), out = new Float32Array(n);
-  for(let i = 0; i < n; i++) out[i] = pcm[Math.floor(i * ratio)];
-  CAP.queue.push(out); if(CAP.queue.length > 3) CAP.queue.shift();
-  showCaption({ uid: S.me.id, text: '🎙️ …', fin: false, local: true });
-  capRun();
-}
-async function capRun(){
-  if(CAP.busy || !CAP.queue.length || !TRX.pipe) return;
-  CAP.busy = true;
-  const pcm = CAP.queue.shift();
-  try{
-    const lang = ({ en: 'english', es: 'spanish' })[P.lang] || 'portuguese';
-    const out = await TRX.pipe(pcm, { language: lang, task: 'transcribe' });
-    if(CAP.on) capSend(out && out.text, true);
-  }catch(e){}
-  CAP.busy = false;
-  if(CAP.queue.length) capRun();
-}
-function stopCaptions(){
-  CAP.on = false; clearTimeout(CAP.watch); clearInterval(CAP.rehook);
-  if(CAP.rec){ CAP.rec._dead = true; try{ CAP.rec.abort(); }catch(e){} }
-  CAP.rec = null; capUnhook(); CAP.queue = []; CAP.engine = null; capBadge();
-}
+/* v6.40: as legendas ao vivo nas chamadas foram retiradas (pedido). Mensagens 'cap' de versões antigas são ignoradas. */
 const _onFx = Voice.onFx;
 Voice.onFx = (pl, mine) => {
-  if(pl && pl.t === 'cap'){ showCaption(pl); return; }
+  if(pl && pl.t === 'cap') return;
   if(pl && pl.t === 'sound' && !SOUNDS.find(x => x[0] === pl.id)){
     playSound(pl.id);
     const meta = Object.values(SOUND_PACKS).flat().find(x => x[0] === pl.id); if(meta) floatReaction(meta[1], pl.uid);
@@ -4650,30 +4540,6 @@ Voice.onFx = (pl, mine) => {
   }
   _onFx(pl, mine);
 };
-function showCaption(pl){
-  if(P.a11yCapsShow === false && !CAP.on) return;
-  let box = document.getElementById('capBox');
-  if(!box){ box = document.createElement('div'); box.id = 'capBox'; box.className = 'capbox'; box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
-  const prev = CAP.lines.get(pl.uid); if(prev) clearTimeout(prev.t);
-  let line = box.querySelector(`[data-cu="${pl.uid}"]`);
-  if(!line){ line = document.createElement('div'); line.dataset.cu = pl.uid; box.appendChild(line); }
-  if(pl.local && line.dataset.real && Date.now() - +line.dataset.real < 2500) return;
-  if(!pl.local) line.dataset.real = Date.now();
-  line.innerHTML = `<b>${esc(prof(pl.uid).display_name)}</b> ${esc(pl.text)}`;
-  CAP.lines.set(pl.uid, { t: setTimeout(() => { line.remove(); CAP.lines.delete(pl.uid); if(!box.children.length) box.remove(); }, pl.fin ? 5000 : 7000) });
-}
-/* liga sozinho ao entrar na chamada, se escolhido */
-const _joinVoice = joinVoice;
-joinVoice = async function(){ const r = await _joinVoice.apply(this, arguments); if(P.a11yCaps && Voice.channel) startCaptions(); return r; };
-const _leaveVoice = leaveVoice;
-leaveVoice = async function(){ stopCaptions(); const b = document.getElementById('capBox'); if(b) b.remove(); return _leaveVoice.apply(this, arguments); };
-App.toggleCaptions = () => {
-  if(!Voice.channel){ App.toast('Entre numa chamada para usar legendas.', true); return; }
-  if(CAP.on){ stopCaptions(); App.toast('Legendas desligadas'); }
-  else if(startCaptions()) App.toast('Legendas ligadas: o que você fala aparece para todos na chamada');
-};
-App.capState = () => ({ on: CAP.on, engine: CAP.engine });
-
 function secA11y(box, back){
   box.innerHTML = `${back}<h2>Acessibilidade</h2>
     <h3>Visão</h3>
@@ -4690,19 +4556,12 @@ function secA11y(box, back){
     ${row('Ler mensagens novas em voz alta', 'Lê as mensagens que chegam na conversa aberta.', toggle('aTTS', P.a11yTTS))}
     <div class="srow"><div class="t"><b>Velocidade da leitura · <span id="aRateL">${(P.ttsRate || 1).toFixed(1)}×</span></b></div><button class="btn sec sm" id="aTest">Testar</button></div>
     <input type="range" class="range" id="aRate" min="0.6" max="1.8" step="0.1" value="${P.ttsRate || 1}">
-    ${row('Legendas ao vivo nas chamadas', 'Transforma sua fala em texto e mostra para todo mundo da chamada. Liga sozinho quando você entra.', toggle('aCaps', P.a11yCaps))}
-    ${row('Mostrar legendas dos outros', 'Exibe o que as pessoas com legenda ligada estão falando.', toggle('aCapsS', P.a11yCapsShow !== false))}
-    ${row('Reconhecer a fala no próprio computador', SR && !CAP_DESKTOP ? 'Usa o Whisper em vez do reconhecimento do navegador. Mais privado e funciona sem a internet do Google, mas usa mais o processador e baixa ~75 MB na primeira vez.' : 'Neste app/navegador as legendas já usam o reconhecimento no próprio computador (Whisper).', toggle('aCapW', P.capEngine === 'whisper' || !SR || CAP_DESKTOP))}
     <hr class="sdiv"><h3>Leitor de tela</h3>
-    <p class="mut small">Todos os botões com ícone têm nome para leitores de tela (NVDA, VoiceOver, TalkBack), e as legendas são anunciadas automaticamente.</p>`;
+    <p class="mut small">Todos os botões com ícone têm nome para leitores de tela (NVDA, VoiceOver, TalkBack).</p>`;
   const $b = q => box.querySelector(q);
   const bind = (id, key, after) => $b(id).onchange = e => { P[key] = e.target.checked; savePrefs(); after && after(e.target.checked); };
   bind('#aCon', 'a11yContrast'); bind('#aFont', 'a11yFont'); bind('#aLnk', 'a11yLinks'); bind('#aBig', 'a11yBig'); bind('#aFoc', 'a11yFocus'); bind('#aMot', 'a11yMotion');
   bind('#aTTS', 'a11yTTS', on => on && speak('Leitura de mensagens ligada'));
-  bind('#aCaps', 'a11yCaps', on => { if(Voice.channel) on ? startCaptions() : stopCaptions(); });
-  bind('#aCapsS', 'a11yCapsShow');
-  if(!SR || CAP_DESKTOP) $b('#aCapW').disabled = true;
-  $b('#aCapW').onchange = e => { P.capEngine = e.target.checked ? 'whisper' : ''; savePrefs(); if(CAP.on){ stopCaptions(); startCaptions(); } };
   $b('#aSat').oninput = e => { P.a11ySat = +e.target.value; $b('#aSatL').textContent = P.a11ySat + '%'; savePrefs(); };
   $b('#aRate').oninput = e => { P.ttsRate = +e.target.value; $b('#aRateL').textContent = P.ttsRate.toFixed(1) + '×'; savePrefs(); };
   $b('#aTest').onclick = () => speak('Oi! Assim eu leio as mensagens do Telão.');
@@ -13140,11 +12999,19 @@ async function bsGo(mid, cid){
    ===================================================================== */
 const PG_SQL = 'Para a página pública, rode o supabase.sql novo (v6.39) no Supabase.';
 // "online agora" da página pública: um sinal leve a cada 4 min enquanto o Telão está aberto
-let pgSeenT = 0;
-function pgSeen(){ if(document.hidden || !S.me || Date.now() - pgSeenT < 230000) return; pgSeenT = Date.now(); App.sb.rpc('touch_seen').then(() => {}, () => {}); }
-setInterval(pgSeen, 60000);
-document.addEventListener('visibilitychange', () => { if(!document.hidden) setTimeout(pgSeen, 3000); });
-setTimeout(pgSeen, 8000);
+// v6.40: o mesmo sinal decide se manda aviso no celular: com o Telão na frente, não manda; escondido, manda.
+let pgSeenT = 0, pgAway = null;
+function pgSeen(force){
+  if(!S.me) return;
+  const away = document.hidden;
+  if(!force && away === pgAway && Date.now() - pgSeenT < (away ? 600000 : 50000)) return;
+  pgSeenT = Date.now(); pgAway = away;
+  App.sb.rpc('touch_seen', { p_away: away }).then(r => { if(r && r.error && /function|p_away/i.test(r.error.message || '')) App.sb.rpc('touch_seen').then(() => {}, () => {}); }, () => {});
+}
+setInterval(() => pgSeen(), 20000);
+document.addEventListener('visibilitychange', () => pgSeen(true));
+addEventListener('pagehide', () => { if(S.me) App.sb.rpc('touch_seen', { p_away: true }).then(() => {}, () => {}); });
+setTimeout(() => pgSeen(true), 5000);
 
 const pgUrl = s => location.origin + '/s/' + (s.slug || s.invite_code);
 const slugify = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
@@ -13984,6 +13851,185 @@ renderStage = function(){
   if(mineView && RC.view.on){ box.classList.add('rcon'); rcLayer(box); }
 };
 App.rc = { get view(){ return RC.view; }, get host(){ return RC.host; }, request: rcRequest, stopHost: rcHostStop, stopView: rcViewStop, onReqTest: rcOnReq };
+/* =====================================================================
+   v6.40: AVISOS COM O TELÃO FECHADO (push)
+   Celular (app instalado) e navegador do PC recebem aviso de DM, menção e chamada
+   mesmo com o Telão fechado. Configurações → Notificações → "Avisos com o Telão fechado".
+   O admin ativa uma vez (cria as chaves). Quem está com o Telão aberto na frente não recebe
+   o aviso de fora (já recebe o de dentro). No app do Windows o aviso já vem pela bandeja.
+   ===================================================================== */
+const PU = { pub: undefined };
+const PUSH_SQL = 'Para os avisos com o Telão fechado, rode o supabase.sql novo (v6.40) no Supabase.';
+const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !window.telaoDesktop;
+const b64uToU8 = s => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const u8ToB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const pushKinds = () => [P.notifDM !== false && 'dm', P.notifMention !== false && 'mention', P.notifCall !== false && 'call'].filter(Boolean);
+async function pushPub(force){
+  if(PU.pub !== undefined && !force) return PU.pub;
+  const { data, error } = await App.sb.rpc('push_public');
+  if(error){ PU.err = /push_public|schema cache|function/i.test(error.message) ? PUSH_SQL : error.message; PU.pub = null; return null; }
+  PU.err = null; PU.pub = data || null; return PU.pub;
+}
+async function pushReg(){ return navigator.serviceWorker.getRegistration('/') || navigator.serviceWorker.register('/sw.js'); }
+async function pushCurrent(){ if(!pushOk()) return null; const r = await pushReg(); return r && r.pushManager ? r.pushManager.getSubscription() : null; }
+async function pushSave(sub){
+  const j = sub.toJSON();
+  const { error } = await App.sb.rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_kinds: pushKinds(), p_ua: navigator.userAgent.slice(0, 120) });
+  if(error) throw error;
+}
+async function pushEnable(quiet){
+  if(!pushOk()) throw new Error('Este navegador não recebe avisos com o Telão fechado.');
+  const pub = await pushPub(true);
+  if(!pub) throw new Error(PU.err || 'O admin do Telão ainda não ativou os avisos.');
+  const perm = Notification.permission === 'granted' ? 'granted' : quiet ? Notification.permission : await Notification.requestPermission();
+  if(perm !== 'granted') throw new Error(perm === 'denied' ? 'As notificações estão bloqueadas. Libere no cadeado ao lado do endereço (ou nas configurações do celular).' : 'Você não deu permissão.');
+  const reg = await pushReg(); await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if(sub){
+    const k = sub.options && sub.options.applicationServerKey;
+    if(k && u8ToB64u(k) !== pub){ try{ await sub.unsubscribe(); }catch(e){} sub = null; }
+  }
+  if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8(pub) });
+  await pushSave(sub);
+  ls.set('telao-push', 'on');
+  return true;
+}
+async function pushDisable(){
+  ls.set('telao-push', 'off');
+  const sub = await pushCurrent();
+  if(sub){ await App.sb.from('push_subs').delete().eq('endpoint', sub.endpoint); try{ await sub.unsubscribe(); }catch(e){} }
+}
+// ao abrir: mantém a inscrição deste aparelho em dia (chave nova, tipos de aviso)
+setTimeout(async () => {
+  if(!S.me || !pushOk() || ls.get('telao-push', '') !== 'on' || Notification.permission !== 'granted') return;
+  try{ await pushEnable(true); }catch(e){}
+}, 6000);
+// convite uma vez: celular instalado ou navegador, quando os avisos já estão ativos no Telão
+setTimeout(async () => {
+  if(!S.me || !pushOk() || ls.get('telao-push', '') || ls.get('telao-pushask', 0) || Notification.permission === 'denied') return;
+  if(!(await pushPub())) return;
+  ls.set('telao-pushask', 1);
+  modal(`<div class="mh"><h2>🔔 Quer ser avisado com o Telão fechado?</h2><p>Mensagem direta, quando te marcarem (@) ou quando te chamarem na call: chega no ${isMobile() ? 'celular' : 'computador'} mesmo com o Telão fechado.</p></div>
+    <div class="mf wrapf"><button class="btn sec" data-close>Agora não</button><button class="btn" id="puYes">${ic('bell', 16)} Quero</button></div>`, m => {
+    m.querySelector('#puYes').onclick = async () => { closeModal(); try{ await pushEnable(); App.toast('Pronto! Você vai ser avisado mesmo com o Telão fechado. 🔔'); }catch(e){ App.toast(e.message || String(e), true); } };
+  });
+}, 25000);
+
+/* ---------- abrir o canal/chamada ao tocar no aviso ---------- */
+App.openPush = async ({ cid, call }) => {
+  let ch = findChannel(cid);
+  if(!ch){ const { data } = await App.sb.from('channels').select('id,server_id,kind').eq('id', cid).maybeSingle(); if(data) ch = data; }
+  if(!ch){ App.toast('Essa conversa não está mais disponível.', true); return; }
+  if(ch.server_id) await go({ kind: 'server', sid: ch.server_id, cid: ch.id }); else await go({ kind: 'home', dm: ch.id });
+  if(call){
+    let full = findChannel(cid);
+    for(let i = 0; !full && i < 20; i++){ await new Promise(r => setTimeout(r, 200)); full = findChannel(cid); }
+    if(full && (!Voice.channel || Voice.channel.id !== full.id)) setTimeout(() => joinVoice(full), 400);
+  }
+};
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
+  const d = e.data || {}; if(d.t !== 'telao-open' || typeof d.url !== 'string') return;
+  const m = d.url.match(/#(canal|call)=([0-9a-z-]{2,40})/i); if(m) App.openPush({ cid: m[2], call: m[1] === 'call' });
+});
+
+/* ---------- Configurações → Notificações ---------- */
+const _secNotifPU = secNotif;
+secNotif = function(box, back){
+  _secNotifPU(box, back);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  box.insertAdjacentHTML('beforeend', `<hr class="sdiv"><h3>Avisos com o Telão fechado</h3><div id="puBox"><div class="spin" style="margin:10px 0"></div></div>`);
+  const pb = box.querySelector('#puBox');
+  // tipos de aviso mudaram: atualiza a inscrição deste aparelho
+  [['#nDM'], ['#nMen'], ['#nCall']].forEach(([id]) => { const t = box.querySelector(id); if(t){ const old = t.onchange; t.onchange = e => { old && old(e); if(ls.get('telao-push', '') === 'on') pushCurrent().then(s => s && pushSave(s)).catch(() => {}); }; } });
+  (async () => {
+    if(window.telaoDesktop){ pb.innerHTML = `<p class="mut small">No app do Windows os avisos chegam pela bandeja: fechar a janela só esconde o Telão (ele continua rodando ao lado do relógio). Para receber no celular, instale o Telão nele e ative lá.</p>`; return; }
+    if(!pushOk()){ pb.innerHTML = `<p class="mut small">${ios && !standalone ? 'No iPhone, os avisos só funcionam com o Telão instalado: toque em Compartilhar → <b>Adicionar à Tela de Início</b>, abra pelo ícone e ative aqui.' : 'Este navegador não recebe avisos com o Telão fechado. Use o Chrome, Edge ou Firefox.'}</p>`; return; }
+    const pub = await pushPub(true), sub = await pushCurrent();
+    const on = !!sub && ls.get('telao-push', '') === 'on' && Notification.permission === 'granted';
+    pb.innerHTML = `${row('Avisar neste aparelho', !pub ? (PU.err || 'O admin do Telão ainda não ativou os avisos com o app fechado.') : on ? '✅ Ligado. Chega DM, menção e chamada mesmo com o Telão fechado (os tipos acima valem para cá também).' : 'Receba DM, menção e chamada mesmo com o Telão fechado.',
+        pub ? toggle('puOn', on) : '')}
+      ${on ? row('Testar', 'Feche ou minimize o Telão e peça para alguém te mandar uma DM. Ou teste agora:', '<button class="btn sec sm" id="puTest">Mostrar um aviso de teste</button>') : ''}
+      ${S.me.is_admin ? `<div class="srow"><div class="t"><b>Admin: chaves dos avisos</b><small>${pub ? 'Ativado. Gerar chaves novas desliga os avisos de todo mundo até cada aparelho abrir o Telão de novo (ele se inscreve sozinho).' : 'Crie as chaves uma vez para ligar os avisos para todo mundo. Precisa ter rodado o supabase.sql v6.40 (ele liga a extensão pg_net).'}</small></div>
+        <button class="btn ${pub ? 'sec' : ''} sm" id="puInit">${pub ? 'Gerar chaves novas' : 'Ativar avisos para todos'}</button></div>` : ''}`;
+    const t = pb.querySelector('#puOn');
+    if(t) t.onchange = async e => {
+      t.disabled = true;
+      try{ if(e.target.checked){ await pushEnable(); App.toast('Avisos ligados neste aparelho. 🔔'); } else { await pushDisable(); App.toast('Avisos desligados neste aparelho.'); } }
+      catch(x){ App.toast(x.message || String(x), true); }
+      renderSettings();
+    };
+    const ts = pb.querySelector('#puTest');
+    if(ts) ts.onclick = async () => { const r = await pushReg(); r.showNotification('Telão', { body: 'Assim chegam os avisos com o Telão fechado. 🔔', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: 'teste' }); };
+    const ib = pb.querySelector('#puInit');
+    if(ib) ib.onclick = async () => {
+      if(pub && !(await confirmBox('Gerar chaves novas', 'Os avisos de todo mundo param até cada um abrir o Telão de novo. Só faça isso se algo deu errado.', 'Gerar'))) return;
+      ib.disabled = true;
+      try{
+        const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+        const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey), raw = await crypto.subtle.exportKey('raw', kp.publicKey);
+        const { error } = await App.sb.rpc('push_init', { p_pub: u8ToB64u(raw), p_priv: { d: jwk.d, x: jwk.x, y: jwk.y }, p_site: location.origin, p_sb_url: App.sb.supabaseUrl || CFG.SUPABASE_URL, p_sb_key: App.sb.supabaseKey || CFG.SUPABASE_ANON_KEY });
+        if(error) throw error;
+        PU.pub = undefined;
+        App.toast('Avisos ativados para todo mundo! Cada pessoa liga no próprio aparelho.');
+        renderSettings();
+        if(pushOk()) pushEnable().then(() => renderSettings(), x => App.toast(x.message || String(x), true));
+      }catch(x){ App.toast(/push_init|schema cache|function/i.test(x.message || '') ? PUSH_SQL : (x.message || String(x)), true); renderSettings(); }
+    };
+  })();
+};
+App.push = { enable: pushEnable, disable: pushDisable, current: pushCurrent, pub: pushPub };
+/* =====================================================================
+   v6.40: OVERLAY NO JOGO (só no app do Windows 1.4+)
+   Mostra por cima do jogo quem está na call e quem está falando (bolinha verde).
+   Configurações → Voz e vídeo → Overlay no jogo: ligar, canto da tela, todos ou só
+   quem está falando, tamanho e transparência. Ctrl+Shift+O liga/desliga de qualquer lugar.
+   ===================================================================== */
+const OVD = () => window.telaoDesktop && window.telaoDesktop.overlay;
+const ovCfg = () => Object.assign({ on: false, pos: 'tl', mode: 'all', size: 'm', opacity: 0.9 }, P.ovl || {});
+let ovLast = '';
+function ovSendCfg(){ const o = OVD(); if(o) o.config(ovCfg()); }
+function ovTick(){
+  const o = OVD(); if(!o) return;
+  let list = [];
+  if(ovCfg().on && Voice.channel){
+    const seen = new Set();
+    list = voiceUsers(Voice.channel).filter(m => !seen.has(m.user_id) && seen.add(m.user_id)).map(m => {
+      const p = prof(m.user_id);
+      return { n: m.user_id === S.me.id ? p.display_name + ' (você)' : p.display_name, av: p.avatar_url || '', c: p.avatar_color || '', s: Voice.speaking.has(m.session) && !m.muted, m: !!m.muted, d: !!m.deafened };
+    });
+  }
+  const key = JSON.stringify(list);
+  if(key !== ovLast){ ovLast = key; o.update(list); }
+}
+if(OVD()){
+  setTimeout(ovSendCfg, 1500);
+  setInterval(ovTick, 150);
+  OVD().onToggle(on => { P.ovl = Object.assign(ovCfg(), { on }); savePrefs(); App.toast(on ? 'Overlay no jogo ligado (Ctrl+Shift+O desliga)' : 'Overlay no jogo desligado'); if(SET && SET.sec === 'voice') renderSettings(); });
+}
+
+const _secVoiceOV = secVoice;
+secVoice = function(box, back){
+  _secVoiceOV(box, back);
+  const c = ovCfg();
+  const chips = (id, opts, cur) => `<div class="chips" id="${id}">${opts.map(([k, n]) => `<button class="chip ${cur === k ? 'on' : ''}" data-v="${k}">${n}</button>`).join('')}</div>`;
+  box.insertAdjacentHTML('beforeend', `<hr class="sdiv"><h3>Overlay no jogo</h3>
+    ${OVD() ? `${row('Mostrar quem está na call por cima do jogo', 'Aparece quando você está em outra janela (no jogo) e some quando o Telão está na frente. Não aparece para quem assiste sua tela. Atalho: Ctrl+Shift+O.', toggle('ovOn', c.on))}
+      <div class="srow"><div class="t"><b>Canto da tela</b></div>${chips('ovPos', [['tl', '↖ Em cima, esquerda'], ['tr', '↗ Em cima, direita'], ['bl', '↙ Embaixo, esquerda'], ['br', '↘ Embaixo, direita']], c.pos)}</div>
+      <div class="srow"><div class="t"><b>Quem aparece</b></div>${chips('ovMode', [['all', 'Todos da call'], ['talk', 'Só quem está falando']], c.mode)}</div>
+      <div class="srow"><div class="t"><b>Tamanho</b></div>${chips('ovSize', [['s', 'Pequeno'], ['m', 'Médio'], ['l', 'Grande']], c.size)}</div>
+      <div class="srow"><div class="t"><b>Transparência · <span id="ovOpL">${Math.round(c.opacity * 100)}%</span></b></div></div>
+      <input type="range" class="range" id="ovOp" min="30" max="100" step="5" value="${Math.round(c.opacity * 100)}">
+      <p class="mut small">Não aparece? Jogos em <b>tela cheia exclusiva</b> não deixam nada por cima. Nas opções de vídeo do jogo, escolha <b>Tela cheia em janela</b> ou <b>Janela sem bordas</b> (no Fortnite: Modo de janela → Tela cheia em janela).</p>`
+      : `<p class="mut small">${window.telaoDesktop ? 'Atualize o app do Windows (feche e abra o Telão) para ter o overlay no jogo.' : 'O overlay no jogo é do app do Telão para Windows (Configurações → App e instalação).'}</p>`}`);
+  if(!OVD()) return;
+  const set = (k, v) => { P.ovl = Object.assign(ovCfg(), { [k]: v }); savePrefs(); ovSendCfg(); ovLast = ''; ovTick(); };
+  box.querySelector('#ovOn').onchange = e => set('on', e.target.checked);
+  [['#ovPos', 'pos'], ['#ovMode', 'mode'], ['#ovSize', 'size']].forEach(([id, k]) => box.querySelectorAll(id + ' [data-v]').forEach(b => b.onclick = () => {
+    box.querySelectorAll(id + ' [data-v]').forEach(x => x.classList.toggle('on', x === b)); set(k, b.dataset.v);
+  }));
+  box.querySelector('#ovOp').oninput = e => { box.querySelector('#ovOpL').textContent = e.target.value + '%'; set('opacity', e.target.value / 100); };
+};
+App.ovl = { tick: ovTick, cfg: ovCfg };
 /* ---------------- PWA / app para Windows ----------------
    v6.28: no Windows (navegador), a barrinha embaixo oferece o app de verdade para Windows,
    não a instalação do navegador. Nos outros aparelhos continua a instalação como app. */

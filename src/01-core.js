@@ -9,7 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const COLORS = ['#5865f2','#eb459e','#3ba55c','#faa61a','#ed4245','#f47b67','#1abc9c','#9b59b6','#e67e22','#607d8b'];
 const ls = { get(k,d){ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 
-const APP_VERSION = '6.39';
+const APP_VERSION = '6.40';
 const S = {
   me: null, profiles: new Map(), servers: [], channels: new Map(), members: new Map(),
   friends: [], dms: [], dmActivity: ls.get('telao-dmact', {}), online: new Set(),
@@ -176,6 +176,8 @@ function boot(){
   if(/[?&]desktop=1/.test(location.search)){ history.replaceState(null, '', location.pathname + location.hash); document.documentElement.classList.add('desktop'); }
   if(window.telaoDesktop) document.documentElement.classList.add('desktop');
   if(m){ S.pendingInvite = m[1].toLowerCase(); history.replaceState(null, '', location.pathname); }
+  const po = location.hash.match(/^#(canal|call)=([0-9a-z-]{2,40})/i);
+  if(po){ S.pendingOpen = { cid: po[2], call: po[1] === 'call' }; history.replaceState(null, '', location.pathname); }
   App.sb.auth.onAuthStateChange((ev, session) => {
     if(ev === 'PASSWORD_RECOVERY') setTimeout(newPasswordModal, 800);
     if(ev === 'SIGNED_OUT'){ location.reload(); return; }
@@ -334,6 +336,7 @@ async function start(session){
   else if(saved && saved.kind === 'home' && (!saved.dm || privOf(saved.dm))) S.route = saved;
   await go(S.route, true);
   if(S.pendingInvite) inviteJoinPrompt(S.pendingInvite);
+  if(S.pendingOpen) setTimeout(() => { const po = S.pendingOpen; S.pendingOpen = null; App.openPush && App.openPush(po); }, 400);
   if(S.plusReturn) handlePlusReturn(S.plusReturn);
   checkVersion();
 }
@@ -630,6 +633,7 @@ const isDnd = () => S.myStatus === 'dnd' || !!(App.streamerOn && App.streamerOn(
 function notify(title, body, cid){
   if(isDnd()) return;
   if(!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  if(ls.get('telao-push', '') === 'on' && !window.telaoDesktop) return;   // v6.40: o aviso de fora (push) já chega, sem repetir
   try{
     const n = new Notification(title, { body: body.slice(0,140), icon:'/icons/icon-192.png', tag: cid });
     n.onclick = () => { window.focus(); const ch = findChannel(cid); if(ch) openChannel(ch); n.close(); };

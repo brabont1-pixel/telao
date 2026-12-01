@@ -11,13 +11,13 @@ async function joinVoice(ch){
   if(ch.kind === 'dm'){
     const other = dmOther(ch);
     const there = voiceUsers(ch).some(m => m.user_id === other);
-    if(!there) sendToUser(other, 'ring', { channel_id: ch.id, from: S.me.id });
+    if(!there){ sendToUser(other, 'ring', { channel_id: ch.id, from: S.me.id }); App.sb.rpc('push_ring', { p_channel: ch.id }).then(() => {}, () => {}); }
     if(S.route.kind === 'home' && S.route.dm === ch.id) renderMain(true);
   }
   if(ch.kind === 'group'){
     const there = new Set(voiceUsers(ch).map(m => m.user_id));
     // só toca para todo mundo se a chamada está começando agora
-    if(![...there].some(u => u !== S.me.id)) groupOthers(ch).forEach(u => sendToUser(u, 'ring', { channel_id: ch.id, from: S.me.id, group: true }));
+    if(![...there].some(u => u !== S.me.id)){ groupOthers(ch).forEach(u => sendToUser(u, 'ring', { channel_id: ch.id, from: S.me.id, group: true })); App.sb.rpc('push_ring', { p_channel: ch.id }).then(() => {}, () => {}); }
     if(S.route.kind === 'home' && S.route.dm === ch.id) renderMain(true);
   }
 }
@@ -310,7 +310,6 @@ function activitiesMenu(anchor){
     <div class="actsec">${ic('dice',15)} Jogos <small>todo mundo da chamada</small></div>
     <div class="gamegrid">${[['rabisco','🎨','Rabisco','desenhe e adivinhe'],['quiz','🧠','Quiz','10 perguntas'],['provavel','👀','Quem é mais provável','votação da galera'],['stop','✋','Stop','adedonha'],['quemsou','🤔','Quem sou eu?','descubra quem você é'],['truco','🃏','Truco','paulista, 2 ou 4'],['forca','🪢','Forca','adivinhe a palavra'],['musica','🎵','Quiz de música','adivinhe a música'],['telefone','📞','Telefone sem fio','escreve, desenha, adivinha'],['naval','🚢','Batalha naval','2 capitães'],['uno','🟥','Uno','cartas na mão'],['domino','🁫','Dominó','2 a 4 pessoas'],['mimica','🎭','Imagem & Ação','mímica em times'],['velha','⭕','Jogo da Velha','torneio']].filter(([k]) => k === 'rabisco' || k === 'quiz' || k === 'provavel' || (App.hasGame && App.hasGame(k))).map(([k,e,n,d]) => `<button data-newgame="${k}"><span>${e}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div>
     <button class="actbig" id="acRl"><span class="ai">🎡</span><div><b>Roleta / sorteio</b><small>Gire uma roda ou sorteie os times; todo mundo vê ao mesmo tempo</small></div></button>
-    <button class="actbig" id="acCap"><span class="ai">🗨️</span><div><b>Legendas ao vivo</b><small>Sua fala vira texto para todo mundo da chamada (acessibilidade)</small></div></button>
     <div class="actsec">${ic('music',15)} Soundboard <small>todos ouvem</small></div>
     <div class="sboard">${soundList().map(([id, e, n]) => `<button data-snd="${id}"><span>${e}</span>${n}</button>`).join('')}</div>
     <div class="actsec">${ic('smile',15)} Reações na tela</div>
@@ -319,7 +318,6 @@ function activitiesMenu(anchor){
   el.style.left = Math.max(8, Math.min(r.left - 140, innerWidth - 380)) + 'px';
   el.style.top = Math.max(8, r.top - el.offsetHeight - 10) + 'px';
   el.querySelector('#acWT').onclick = () => { closeMenu(); wtPrompt(); };
-  el.querySelector('#acCap').onclick = () => { closeMenu(); App.toggleCaptions(); };
   el.querySelector('#acRl').onclick = () => { closeMenu(); App.roleta && App.roleta(); };
   el.querySelectorAll('[data-newgame]').forEach(b => b.onclick = () => { closeMenu(); App.gameNew && App.gameNew(b.dataset.newgame); });
   el.querySelectorAll('[data-snd]').forEach(b => b.onclick = () => {

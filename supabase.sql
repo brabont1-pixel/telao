@@ -3339,11 +3339,6 @@ create table if not exists public.user_seen (
   at timestamptz not null default now()
 );
 alter table public.user_seen enable row level security;
-create or replace function public.touch_seen() returns void language sql security definer set search_path = public as $$
-  insert into user_seen (user_id, at) values (auth.uid(), now())
-  on conflict (user_id) do update set at = now() where user_seen.at < now() - interval '90 seconds';
-$$;
-grant execute on function public.touch_seen() to authenticated;
 create or replace function public.server_public(p_id text) returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare s servers;
 begin
@@ -3365,6 +3360,218 @@ grant execute on function public.server_public(text) to anon, authenticated;
 -- jogos novos no ranking
 alter table public.game_scores drop constraint if exists game_scores_game_check;
 alter table public.game_scores add constraint game_scores_game_check check (game in ('rabisco','quiz','provavel','stop','quemsou','truco','forca','naval','musica','telefone','domino','uno','mimica','velha'));
+
+-- =====================================================================
+-- v6.40: AVISOS COM O TELÃO FECHADO (notificação push no celular e no navegador do PC)
+-- Quando chega DM, mensagem de grupo, menção (@você, @cargo, @todos, @aqui) ou alguém te chama
+-- na call, o banco manda o aviso pelo /api/push do site (Vercel), que entrega para o celular/navegador.
+-- Não avisa quem está com o Telão aberto e na frente naquele momento.
+-- As chaves do push são criadas uma vez pelo admin (Configurações → Notificações) e ficam só aqui no banco.
+-- =====================================================================
+do $$ begin
+  create extension if not exists pg_net;
+exception when others then
+  raise notice 'Ative a extensão pg_net (Database → Extensions → pg_net) para os avisos com o Telão fechado.';
+end $$;
+
+alter table public.user_seen add column if not exists away boolean not null default false;
+drop function if exists public.touch_seen();   -- versão antiga (v6.39), sem parâmetro
+create or replace function public.touch_seen(p_away boolean default false) returns void language sql security definer set search_path = public as $$
+  insert into user_seen (user_id, at, away) values (auth.uid(), now(), coalesce(p_away, false))
+  on conflict (user_id) do update set at = now(), away = coalesce(p_away, false)
+    where user_seen.at < now() - interval '40 seconds' or user_seen.away is distinct from coalesce(p_away, false);
+$$;
+grant execute on function public.touch_seen(boolean) to authenticated;
+
+create table if not exists public.push_subs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  endpoint text not null unique check (endpoint ~ '^https://' and char_length(endpoint) < 1200),
+  p256dh text not null check (char_length(p256dh) < 200),
+  auth text not null check (char_length(auth) < 100),
+  kinds text[] not null default '{dm,mention,call}',
+  ua text,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subs_user on public.push_subs (user_id);
+alter table public.push_subs enable row level security;
+drop policy if exists "minhas inscricoes push" on public.push_subs;
+create policy "minhas inscricoes push" on public.push_subs for select to authenticated using (user_id = auth.uid());
+drop policy if exists "apagar minhas inscricoes push" on public.push_subs;
+create policy "apagar minhas inscricoes push" on public.push_subs for delete to authenticated using (user_id = auth.uid());
+grant select, delete on public.push_subs to authenticated;
+
+create table if not exists public.push_config (
+  id int primary key default 1 check (id = 1),
+  pub text not null,
+  priv jsonb not null,
+  site text not null,
+  sb_url text not null,
+  sb_key text not null,
+  token text not null default md5(random()::text || clock_timestamp()::text) || md5(random()::text),
+  created_at timestamptz not null default now()
+);
+alter table public.push_config enable row level security;
+create table if not exists public.push_log (user_id uuid not null, k text not null, at timestamptz not null default now());
+create index if not exists push_log_idx on public.push_log (user_id, k, at desc);
+alter table public.push_log enable row level security;
+
+create or replace function public.push_public() returns text language sql stable security definer set search_path = public as $$
+  select pub from push_config where id = 1;
+$$;
+grant execute on function public.push_public() to authenticated;
+create or replace function public.push_init(p_pub text, p_priv jsonb, p_site text, p_sb_url text, p_sb_key text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin_user() then raise exception 'Só o admin do Telão configura os avisos.'; end if;
+  if p_pub !~ '^[A-Za-z0-9_-]{80,100}$' or p_site !~ '^https://[a-z0-9.-]+(:\d+)?$' or p_sb_url !~ '^https://' or p_sb_key ~ '^sb_secret_' then raise exception 'Dados inválidos.'; end if;
+  if not (p_priv ? 'd' and p_priv ? 'x' and p_priv ? 'y') then raise exception 'Chave inválida.'; end if;
+  insert into push_config (id, pub, priv, site, sb_url, sb_key) values (1, p_pub, p_priv, p_site, p_sb_url, p_sb_key)
+  on conflict (id) do update set pub = excluded.pub, priv = excluded.priv, site = excluded.site, sb_url = excluded.sb_url, sb_key = excluded.sb_key,
+    token = md5(random()::text || clock_timestamp()::text) || md5(random()::text), created_at = now();
+  -- chave nova: as inscrições antigas não valem mais (cada aparelho se inscreve de novo sozinho)
+  delete from push_subs;
+end $$;
+grant execute on function public.push_init(text, jsonb, text, text, text) to authenticated;
+create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_kinds text[], p_ua text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return; end if;
+  if (select count(*) from push_subs where user_id = auth.uid()) >= 10 and not exists (select 1 from push_subs where endpoint = p_endpoint) then
+    delete from push_subs where id = (select id from push_subs where user_id = auth.uid() order by created_at limit 1);
+  end if;
+  insert into push_subs (user_id, endpoint, p256dh, auth, kinds, ua)
+  values (auth.uid(), p_endpoint, p_p256dh, p_auth, coalesce((select array_agg(k) from unnest(p_kinds) k where k in ('dm', 'mention', 'call')), '{}'), left(p_ua, 120))
+  on conflict (endpoint) do update set user_id = auth.uid(), p256dh = excluded.p256dh, auth = excluded.auth, kinds = excluded.kinds, ua = excluded.ua;
+end $$;
+grant execute on function public.push_subscribe(text, text, text, text[], text) to authenticated;
+create or replace function public.push_gone(p_token text, p_eps text[]) returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_token is null or not exists (select 1 from push_config where id = 1 and token = p_token) then return; end if;
+  delete from push_subs where endpoint = any(p_eps[1:200]);
+end $$;
+grant execute on function public.push_gone(text, text[]) to anon, authenticated;
+
+-- manda (por dentro do banco; ninguém chama direto)
+create or replace function public.push_send(p_uids uuid[], p_kind text, p_payload jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare cfg push_config; items jsonb;
+begin
+  if p_uids is null or cardinality(p_uids) = 0 then return; end if;
+  select * into cfg from push_config where id = 1;
+  if cfg.pub is null then return; end if;
+  select jsonb_agg(jsonb_build_object('ep', ps.endpoint, 'p256dh', ps.p256dh, 'auth', ps.auth)) into items
+  from (select ps.* from push_subs ps
+        where ps.user_id = any(p_uids) and p_kind = any(ps.kinds)
+          and not exists (select 1 from user_seen u where u.user_id = ps.user_id and u.at > now() - interval '75 seconds' and not u.away)
+          and not exists (select 1 from profiles pr where pr.id = ps.user_id and pr.status = 'dnd')
+        limit 300) ps;
+  if items is null then return; end if;
+  perform net.http_post(
+    url := cfg.site || '/api/push',
+    body := jsonb_build_object('pub', cfg.pub, 'priv', cfg.priv, 'payload', p_payload, 'items', items,
+                               'gone', jsonb_build_object('url', cfg.sb_url, 'key', cfg.sb_key, 'token', cfg.token)),
+    headers := '{"Content-Type":"application/json"}'::jsonb,
+    timeout_milliseconds := 8000);
+exception when others then
+  null;   -- aviso nunca atrapalha a mensagem
+end $$;
+revoke all on function public.push_send(uuid[], text, jsonb) from public, anon, authenticated;
+
+-- quem pode ver o canal? (testa como se fosse a pessoa)
+create or replace function public.push_can_view(p_uid uuid, p_cid uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare o1 text := current_setting('request.jwt.claim.sub', true); o2 text := current_setting('request.jwt.claims', true); r boolean;
+begin
+  perform set_config('request.jwt.claim.sub', p_uid::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  r := coalesce(public.can_access_channel(p_cid), false);
+  perform set_config('request.jwt.claim.sub', coalesce(o1, ''), true);
+  perform set_config('request.jwt.claims', coalesce(o2, ''), true);
+  return r;
+exception when others then
+  perform set_config('request.jwt.claim.sub', coalesce(o1, ''), true);
+  perform set_config('request.jwt.claims', coalesce(o2, ''), true);
+  return false;
+end $$;
+revoke all on function public.push_can_view(uuid, uuid) from public, anon, authenticated;
+
+create or replace function public.push_on_message() returns trigger language plpgsql security definer set search_path = public as $$
+declare c channels; a profiles; srv text; uids uuid[]; kind text; title text; body text; here jsonb;
+begin
+  if new.author_id is null then return new; end if;
+  if not exists (select 1 from push_config where id = 1) then return new; end if;
+  select * into c from channels where id = new.channel_id;
+  select * into a from profiles where id = new.author_id;
+  if c.id is null or a.id is null then return new; end if;
+  body := regexp_replace(coalesce(new.content, ''), '<@&[0-9a-f-]{36}>', '@cargo', 'g');
+  if body = '' then
+    body := case when new.attachments::text like '%"sticker"%' then '🖼️ Mandou uma figurinha'
+                 when new.attachments::text like '%"voice": true%' or new.attachments::text like '%"voice":true%' then '🎤 Mandou um áudio'
+                 when new.attachments::text like '%image/%' then '📷 Mandou uma foto'
+                 when new.attachments::text like '%video/%' then '🎬 Mandou um vídeo'
+                 when new.attachments::text like '%"poll"%' then '📊 Criou uma enquete'
+                 else '📎 Mandou um anexo' end;
+  end if;
+  if char_length(body) > 160 then body := left(body, 157) || '…'; end if;
+  if c.kind = 'dm' then
+    uids := array[case when c.dm_a = new.author_id then c.dm_b else c.dm_a end]; kind := 'dm'; title := a.display_name;
+  elsif c.kind = 'group' then
+    select array_agg(user_id) into uids from group_members where channel_id = c.id and user_id <> new.author_id;
+    kind := 'dm'; title := a.display_name || ' · ' || coalesce(c.name, 'Grupo');
+  elsif c.server_id is not null then
+    if coalesce(new.content, '') = '' then return new; end if;
+    kind := 'mention';
+    if new.content ~* '(^|\s)@(todos|everyone)\M' then
+      select array_agg(user_id) into uids from (select user_id from server_members where server_id = c.server_id limit 300) x;
+    else
+      select array_agg(distinct u) into uids from (
+        select p.id u from profiles p where p.username in (select (regexp_matches(new.content, '@([a-z0-9_]{3,24})', 'g'))[1])
+        union select mr.user_id from member_roles mr where mr.server_id = c.server_id
+          and mr.role_id::text in (select (regexp_matches(new.content, '<@&([0-9a-f-]{36})>', 'g'))[1])
+        union select (x #>> '{}')::uuid from jsonb_array_elements(coalesce(new.attachments, '[]'::jsonb)) h, jsonb_array_elements(h -> 'ids') x
+          where h ->> 'type' = 'here' and new.content ~* '(^|\s)@(aqui|here)\M' and (x #>> '{}') ~ '^[0-9a-f-]{36}$'
+      ) z;
+      if uids is null then return new; end if;
+    end if;
+    select array_agg(u) into uids from unnest(uids) u
+      where exists (select 1 from server_members sm where sm.server_id = c.server_id and sm.user_id = u) and public.push_can_view(u, c.id);
+    select name into srv from servers where id = c.server_id;
+    title := a.display_name || ' em #' || c.name || ' · ' || coalesce(srv, '');
+  else
+    return new;
+  end if;
+  select array_agg(u) into uids from unnest(uids) u
+    where u <> new.author_id and not exists (select 1 from user_blocks b where b.blocker = u and b.blocked = new.author_id);
+  perform public.push_send(uids, kind, jsonb_build_object('title', left(title, 80), 'body', body, 'url', '/#canal=' || c.id, 'tag', c.id::text,
+    'icon', a.avatar_url));
+  return new;
+exception when others then
+  return new;
+end $$;
+drop trigger if exists push_on_message on public.messages;
+create trigger push_on_message after insert on public.messages for each row execute function public.push_on_message();
+
+-- "Fulano está te chamando" (DM ou grupo). No máximo um aviso a cada 30 s por chamada.
+create or replace function public.push_ring(p_channel uuid) returns void language plpgsql security definer set search_path = public as $$
+declare c channels; a profiles; uids uuid[];
+begin
+  select * into c from channels where id = p_channel;
+  if c.id is null or c.kind not in ('dm', 'group') then return; end if;
+  if c.kind = 'dm' and auth.uid() not in (c.dm_a, c.dm_b) then return; end if;
+  if c.kind = 'group' and not exists (select 1 from group_members where channel_id = c.id and user_id = auth.uid()) then return; end if;
+  if exists (select 1 from push_log where user_id = auth.uid() and k = 'ring:' || p_channel and at > now() - interval '30 seconds') then return; end if;
+  insert into push_log (user_id, k) values (auth.uid(), 'ring:' || p_channel);
+  if random() < 0.05 then delete from push_log where at < now() - interval '1 day'; end if;
+  select * into a from profiles where id = auth.uid();
+  if c.kind = 'dm' then uids := array[case when c.dm_a = auth.uid() then c.dm_b else c.dm_a end];
+  else select array_agg(user_id) into uids from group_members where channel_id = c.id and user_id <> auth.uid(); end if;
+  select array_agg(u) into uids from unnest(uids) u where not exists (select 1 from user_blocks b where b.blocker = u and b.blocked = auth.uid());
+  perform public.push_send(uids, 'call', jsonb_build_object('title', '📞 ' || a.display_name || ' está te chamando',
+    'body', case when c.kind = 'group' then 'Chamada no grupo ' || coalesce(c.name, '') || ' · toque para entrar' else 'Toque para entrar na chamada' end,
+    'url', '/#call=' || c.id, 'tag', 'call-' || c.id, 'icon', a.avatar_url, 'ring', true));
+end $$;
+grant execute on function public.push_ring(uuid) to authenticated;
 
 -- =====================================================================
 -- VIRAR ADMIN: troque o e-mail abaixo pelo SEU e rode só esta linha

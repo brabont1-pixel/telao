@@ -1003,9 +1003,6 @@ body.theme-algodao{ --bg0:#ece3fb; --bg1:#f6f0ff; --bg2:#ffffff; --bg3:#f1e7ff; 
 .lpb{padding:10px 12px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 10px}.lpb small{color:var(--mut);font-size:12px;grid-column:1}.lpb .btn{grid-row:1/3;grid-column:2}
 
 /* ---------- legendas ---------- */
-.capbox{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);z-index:500;display:flex;flex-direction:column;gap:6px;max-width:min(720px,90vw);pointer-events:none}
-.capbox div{background:rgba(0,0,0,.78);color:#fff;padding:8px 14px;border-radius:8px;font-size:17px;line-height:1.4;backdrop-filter:blur(6px)}
-.capbox b{color:#ffcf6b;margin-right:6px}
 
 /* ---------- acessibilidade ---------- */
 body.a11y-motion *,body.a11y-motion *::before,body.a11y-motion *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
@@ -1318,7 +1315,6 @@ html.touch .msg:hover .acts{display:none}
   .slots,.levels{grid-template-columns:1fr}
   .acttypes{grid-template-columns:repeat(3,1fr)}
   .chset .grid2{grid-template-columns:1fr}
-  .capbox{bottom:calc(140px + env(safe-area-inset-bottom))}
   .confirmed .cbox2{padding:28px 20px}
   .gate18{margin-top:6vh}
 }
@@ -1998,10 +1994,6 @@ body:has(#fdView) #menu,body:has(#feedBox) #menu{z-index:510}
 .tfelt.n2 .tseat.t .tplayed{top:6px;bottom:auto;left:calc(100% + 18px);right:auto;transform:none}
 .tfelt.n2 .tseat.b .tplayed{bottom:6px;top:auto;left:calc(100% + 18px);right:auto;transform:none}
 /* v6.22: legendas */
-.cappill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:80;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:20px;background:rgba(10,10,14,.85);color:#fff;font-size:12px;font-weight:600;border:1px solid var(--line2);backdrop-filter:blur(6px)}
-.cappill .cc{background:var(--lime,#b6ff2e);color:#16121c;font-weight:900;border-radius:6px;padding:2px 6px;font-size:11px}
-.cappill small{color:#9a99ab;margin-left:4px}.cappill:hover small{color:#ff8f8f}
-body:has(#capPill) .capbox{bottom:140px}
 /* v6.23: feed com vários clipes e verificado */
 .fdver{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:#3ea6ff;color:#fff;margin-left:4px;vertical-align:-2px;flex:none}
 .fdver.big{width:20px;height:20px;margin-left:6px}.fdver.big .ico{width:13px;height:13px}

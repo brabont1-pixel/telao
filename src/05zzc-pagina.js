@@ -6,11 +6,19 @@
    ===================================================================== */
 const PG_SQL = 'Para a página pública, rode o supabase.sql novo (v6.39) no Supabase.';
 // "online agora" da página pública: um sinal leve a cada 4 min enquanto o Telão está aberto
-let pgSeenT = 0;
-function pgSeen(){ if(document.hidden || !S.me || Date.now() - pgSeenT < 230000) return; pgSeenT = Date.now(); App.sb.rpc('touch_seen').then(() => {}, () => {}); }
-setInterval(pgSeen, 60000);
-document.addEventListener('visibilitychange', () => { if(!document.hidden) setTimeout(pgSeen, 3000); });
-setTimeout(pgSeen, 8000);
+// v6.40: o mesmo sinal decide se manda aviso no celular: com o Telão na frente, não manda; escondido, manda.
+let pgSeenT = 0, pgAway = null;
+function pgSeen(force){
+  if(!S.me) return;
+  const away = document.hidden;
+  if(!force && away === pgAway && Date.now() - pgSeenT < (away ? 600000 : 50000)) return;
+  pgSeenT = Date.now(); pgAway = away;
+  App.sb.rpc('touch_seen', { p_away: away }).then(r => { if(r && r.error && /function|p_away/i.test(r.error.message || '')) App.sb.rpc('touch_seen').then(() => {}, () => {}); }, () => {});
+}
+setInterval(() => pgSeen(), 20000);
+document.addEventListener('visibilitychange', () => pgSeen(true));
+addEventListener('pagehide', () => { if(S.me) App.sb.rpc('touch_seen', { p_away: true }).then(() => {}, () => {}); });
+setTimeout(() => pgSeen(true), 5000);
 
 const pgUrl = s => location.origin + '/s/' + (s.slug || s.invite_code);
 const slugify = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);

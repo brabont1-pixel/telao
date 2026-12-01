@@ -39,6 +39,7 @@ function createWindow(){
 
   // fechar o X deixa o Telão rodando na bandeja (como o Discord)
   win.on('close', e => { if(!quitting){ e.preventDefault(); win.hide(); } });
+  win.on('focus', () => ovDraw()); win.on('blur', () => setTimeout(ovDraw, 50)); win.on('hide', () => ovDraw()); win.on('show', () => ovDraw());
 }
 
 function setupPermissions(){
@@ -214,6 +215,77 @@ ipcMain.on('rc:input', (e, ev) => {
   }
 });
 
+// ---------- overlay no jogo (v1.4) ----------
+// Uma janelinha transparente, sempre por cima e que não pega o clique, mostrando quem está na call
+// e quem está falando. Não aparece quando a própria janela do Telão está na frente, e não sai na
+// transmissão de tela (proteção de captura). Jogos em "tela cheia exclusiva" não deixam nada por cima:
+// nesses, use "janela sem bordas" (borderless) nas opções de vídeo do jogo.
+let OV = null, OVC = { on: false, pos: 'tl', mode: 'all', size: 'm', opacity: 0.9 }, OVL = [];
+const OV_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent;overflow:hidden;font:600 14px system-ui,"Segoe UI",sans-serif;color:#fff;user-select:none}
+#l{display:flex;flex-direction:column;gap:4px;padding:6px}
+.r{display:flex;align-items:center;gap:8px;padding:3px 10px 3px 3px;border-radius:999px;background:rgba(10,10,16,.72);width:max-content;max-width:100%;transition:background .15s}
+.a{width:28px;height:28px;border-radius:50%;background:#555 center/cover;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;box-shadow:0 0 0 2px transparent;transition:box-shadow .1s}
+.r.s .a{box-shadow:0 0 0 3px #3ba55d}.r.s{background:rgba(20,40,25,.85)}
+.n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px;text-shadow:0 1px 2px #000}
+.i{font-size:12px;opacity:.85}
+body.sz-s{font-size:12px}body.sz-s .a{width:22px;height:22px}body.sz-l{font-size:17px}body.sz-l .a{width:36px;height:36px}
+body.right .r{margin-left:auto}
+</style></head><body><div id="l"></div><script>
+function render(st){
+  document.body.className = 'sz-' + st.size + (st.right ? ' right' : '');
+  document.body.style.opacity = st.opacity;
+  const l = document.getElementById('l'); l.textContent = '';
+  st.list.forEach(u => {
+    const r = document.createElement('div'); r.className = 'r' + (u.s ? ' s' : '');
+    const a = document.createElement('div'); a.className = 'a';
+    if(u.av) a.style.backgroundImage = 'url(' + JSON.stringify(String(u.av)) + ')'; else { a.style.background = u.c || '#ff2e9a'; a.textContent = (u.n || '?').slice(0, 1).toUpperCase(); }
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = u.n || '';
+    r.appendChild(a); r.appendChild(n);
+    if(u.m || u.d){ const i = document.createElement('span'); i.className = 'i'; i.textContent = u.d ? '🔇' : '🎙️✕'; r.appendChild(i); }
+    l.appendChild(r);
+  });
+}
+</script></body></html>`;
+function ovEnsure(){
+  if(OV && !OV.isDestroyed()) return OV;
+  OV = new BrowserWindow({ width: 260, height: 60, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true,
+    alwaysOnTop: true, hasShadow: false, show: false, backgroundColor: '#00000000',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: true } });
+  OV.setAlwaysOnTop(true, 'screen-saver');
+  OV.setIgnoreMouseEvents(true);
+  OV.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  try{ OV.setContentProtection(true); }catch(e){}
+  OV.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OV_HTML));
+  OV.webContents.on('did-finish-load', () => ovDraw());
+  OV.on('closed', () => { OV = null; });
+  return OV;
+}
+function ovDraw(){
+  const list = (OVC.mode === 'talk' ? OVL.filter(u => u.s) : OVL).slice(0, 12);
+  const telaoNaFrente = win && !win.isDestroyed() && win.isVisible() && win.isFocused();
+  if(!OVC.on || !OVL.length || !list.length || telaoNaFrente){ if(OV && !OV.isDestroyed()) OV.hide(); return; }
+  const o = ovEnsure();
+  if(o.webContents.isLoading()) return;
+  const sz = { s: 28, m: 36, l: 46 }[OVC.size] || 36, w = { s: 220, m: 260, l: 320 }[OVC.size] || 260;
+  const h = Math.min(600, list.length * (sz + 4) + 14);
+  const wa = screen.getPrimaryDisplay().workArea, m = 12;
+  const right = OVC.pos === 'tr' || OVC.pos === 'br', bottom = OVC.pos === 'bl' || OVC.pos === 'br';
+  o.setBounds({ x: right ? wa.x + wa.width - w - m : wa.x + m, y: bottom ? wa.y + wa.height - h - m : wa.y + m + (OVC.pos === 'tl' || OVC.pos === 'tr' ? 30 : 0), width: w, height: h });
+  o.webContents.executeJavaScript('render(' + JSON.stringify({ list, size: OVC.size, right, opacity: Math.max(0.3, Math.min(1, +OVC.opacity || 0.9)) }) + ')').catch(() => {});
+  if(!o.isVisible()) o.showInactive();
+}
+ipcMain.on('overlay:update', (e, list) => {
+  if(!win || e.sender !== win.webContents || !Array.isArray(list)) return;
+  OVL = list.slice(0, 25).map(u => ({ n: String(u.n || '').slice(0, 32), av: /^https:\/\//.test(u.av || '') ? String(u.av).slice(0, 500) : '', c: /^#[0-9a-f]{3,8}$/i.test(u.c || '') ? u.c : '', s: !!u.s, m: !!u.m, d: !!u.d }));
+  ovDraw();
+});
+ipcMain.on('overlay:config', (e, c) => {
+  if(!win || e.sender !== win.webContents || !c) return;
+  OVC = { on: !!c.on, pos: ['tl', 'tr', 'bl', 'br'].includes(c.pos) ? c.pos : 'tl', mode: c.mode === 'talk' ? 'talk' : 'all', size: ['s', 'm', 'l'].includes(c.size) ? c.size : 'm', opacity: +c.opacity || 0.9 };
+  ovDraw();
+});
+
 ipcMain.handle('telao:badge', (e, n) => { if(win){ win.setOverlayIcon(n ? nativeImage.createFromPath(path.join(__dirname, 'tray.png')) : null, n ? n + ' novas' : ''); if(n && !win.isFocused()) win.flashFrame(true); } });
 ipcMain.handle('telao:show', () => { if(win){ win.show(); win.focus(); } });
 
@@ -258,6 +330,9 @@ app.whenReady().then(() => {
   setupPermissions(); createWindow(); createTray(); startGameWatch();
   if(process.argv.includes('--hidden')) win.once('ready-to-show', () => win.hide());
   if(app.isPackaged) setupUpdates();
+  // Ctrl+Shift+O liga/desliga o overlay de qualquer lugar (até dentro do jogo)
+  try{ globalShortcut.register('Control+Shift+O', () => { OVC.on = !OVC.on; ovDraw(); if(win && !win.isDestroyed()) win.webContents.send('overlay:toggled', OVC.on); }); }catch(e){}
 });
 app.on('before-quit', () => { quitting = true; rcStop('fechou o Telão'); });
 app.on('window-all-closed', () => {});
+app.on('will-quit', () => { try{ globalShortcut.unregisterAll(); }catch(e){} });
